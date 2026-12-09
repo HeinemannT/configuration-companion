@@ -46,7 +46,7 @@ export function policyOutline(analysis: { value?: PolicyJson; valid?: boolean; l
     if (!object(statement)) return make(path, statementLabel(index));
     const actions = pbacActions(statement.Action);
     const types = analysis.valid ? typeContext(statement.Resource, [], actions.length === 1 && actions[0] === 'Create' ? 'new' : 'resource') : [];
-    const subject = statement.Subject === '*' ? 'Everyone' : list(statement.Subject) || 'Subjects';
+    const subject = statement.Subject === '*' ? 'Every user (*)' : list(statement.Subject) || 'Subjects';
     const description = [statement.description, statement.title, statement.comment, statement._comment].find(v => typeof v === 'string') ?? '';
     return make(path, [pbacEffect(statement.Effect) === 'Deny' ? 'Deny' : '', actions.join(', ') || statementLabel(index), types.join(', ')].filter(Boolean).join(' · '), [
       make([...path, 'Subject'], subject), expression(statement.Resource, [...path, 'Resource'])

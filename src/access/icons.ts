@@ -32,6 +32,7 @@ const artwork: Record<string, string> = {
   'delegation-down': accessGlyph('<circle cx="10" cy="3.5" r="2"/><path d="M10 5.5V10H4v6m6-6h6v6m-14-2 2 2 2-2m8 0 2 2 2-2"/>'),
   'delegation-up': accessGlyph('<circle cx="4" cy="16.5" r="2"/><circle cx="16" cy="16.5" r="2"/><path d="M4 14.5V10h12v4.5m-6-4.5V3m-3 3 3-3 3 3"/>'),
   link: ICON_LINK,
+  note: accessGlyph('<path d="M3.5 4h13v9h-7l-4 3v-3h-2Z"/><path d="M6.5 7.5h7m-7 2.5h4.5"/>'),
   'move-up': accessGlyph('<path d="m5 12 5-5 5 5"/>'), 'move-down': accessGlyph('<path d="m5 8 5 5 5-5"/>'),
   allow: accessGlyph('<circle cx="10" cy="10" r="7"/><path d="m7 10 2 2 4-4"/>'),
   deny: accessGlyph('<circle cx="10" cy="10" r="7"/><path d="M7 10h6"/>'),

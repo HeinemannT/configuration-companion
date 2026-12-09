@@ -42,22 +42,22 @@ describe('differences in who and can', () => {
   it('says how the audience changed, and when it now reaches every user', () => {
     expect(texts(statement(), statement({ Subject: ['role:risk_owner', 'role:reviewer'] }))).toEqual(['Assessment reviewer added to who.']);
     const [everyone] = statementDifferences(change([statement()], [statement({ Subject: '*' })]), roles);
-    expect(everyone.text).toBe('Changed who from Risk owner to Everyone. It now applies to every user.');
-    expect(everyone.after).toEqual([{ text: 'Everyone', secondary: 'every user' }]);
+    expect(everyone.text).toBe('Changed who from Risk owner to every user (*).');
+    expect(everyone.after).toEqual([{ text: 'Every user (*)' }]);
   });
 });
 
 describe('statements added, removed and moved', () => {
   it('lists a new statement as Who, Can and On on the After side only', () => {
     const diffs = statementDifferences(change([statement()], [statement(), statement({ Subject: '*', Action: ['Read'] })]), roles);
-    expect(diffs[0].text).toBe('Added statement 2. It applies to every user.');
+    expect(diffs[0].text).toBe('Added statement #2. It applies to every user.');
     expect(diffs.slice(1).map(d => [d.label, d.before.length, d.after.map(v => v.text)])).toEqual([
-      ['Who', 0, ['Everyone']], ['Can', 0, ['Read']], ['On', 0, ['model is not DEFAULTS and Type contains any type_risk, type_control']]]);
+      ['Who', 0, ['Every user (*)']], ['Can', 0, ['Read']], ['On', 0, ['model is not DEFAULTS and Type contains any type_risk, type_control']]]);
   });
 
   it('lists a removed statement on the Before side only, and a move by position', () => {
     const removed = statementDifferences(change([statement(), statement({ Action: ['Update'] })], [statement()]), roles);
-    expect(removed[0].text).toBe('Removed statement 2.');
+    expect(removed[0].text).toBe('Removed statement #2.');
     expect(removed.slice(1).every(d => d.before.length && !d.after.length)).toBe(true);
     const a = statement(), b = statement({ Action: ['Update'] });
     expect(statementDifferences(change([a, b], [b, a]), roles).map(d => d.text)).toEqual(['Moved from position 1 to 2. The statement itself is unchanged.']);

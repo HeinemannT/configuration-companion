@@ -27,7 +27,9 @@ it('counts an open JSON edit the same in the badge and the review, and lists it 
   const view = EditorView.findFromDOM($('.cm-editor'));
   view.dispatch({ changes: { from: 0, insert: '{"broken": ' } });
   await tick();
-  expect($('#pending-review b').textContent).toBe('2 unsaved changes');
+  expect($('#pending-review b').textContent).toBe('Draft: 2 unsaved changes');
+  expect($('#pending-review').dataset.state).toBe('draft');
+  expect($('#saved-scope').textContent).toBe('Showing a draft (2 unsaved changes). Matrix and Test use saved policies.');
   await click('#pending-review [data-command="review"]');
   expect($('.review-title b').textContent).toBe('Review 2 unsaved changes');
   // One statement card and one JSON edit, which is listed for what it is.

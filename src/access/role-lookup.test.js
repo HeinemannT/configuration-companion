@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { roleStatements, rolePolicies, roleGrantGroups, grantTotals, roleAccess, statementOperations, roleAncestry, viaLabel } from './role-lookup.js';
+import { roleStatements, rolePolicies, roleGrantGroups, grantTotals, roleAccess, statementOperations, roleAncestry, viaLabel, roleGrantSentence, groupShapes, rowShapes } from './role-lookup.js';
 
 const model = {
   roles: [
@@ -22,9 +22,9 @@ const model = {
 it('finds own, inherited, Everyone and condition statements, with where they come from', () => {
   const entries = roleStatements(model, '2');
   expect(entries.map(e => [e.index, e.via, e.from.name])).toEqual([
-    [0, 'parent', 'Risk management'], [1, 'own', 'Risk owner'], [2, 'everyone', 'Everyone'], [3, 'condition', 'Risk owner'],
+    [0, 'parent', 'Risk management'], [1, 'own', 'Risk owner'], [2, 'everyone', 'every user (*)'], [3, 'condition', 'Risk owner'],
   ]);
-  expect(entries.map(viaLabel)).toEqual(['via Risk management', 'names this role', 'via Everyone (*)', 'role checked in a condition']);
+  expect(entries.map(viaLabel)).toEqual(['via Risk management', 'names this role', 'via every user (*)', 'role checked in a condition']);
   expect(roleStatements(model, '1').map(e => e.index)).toEqual([0, 2]);
   expect(rolePolicies(model, '2')).toHaveLength(1);
   expect(roleStatements(model, 'missing')).toEqual([]);
@@ -38,11 +38,11 @@ it('stops on a parent cycle', () => {
 it('groups grants by origin: directly, through each parent, through Everyone, then condition checks', () => {
   const groups = roleGrantGroups(model, '2');
   expect(groups.map(g => [g.title, g.statements, g.rows.map(r => r.index)])).toEqual([
-    ['Naming this role', 1, [1]], ['Inherited from Risk management', 1, [0]], ['Granted to everyone (*)', 1, [2]], ['Checked in a condition', 1, [3]],
+    ['Statements that name this role', 1, [1]], ['Inherited from Risk management', 1, [0]], ['Granted to every user (*)', 1, [2]], ['Checked in a condition', 1, [3]],
   ]);
   expect(groups.map(g => g.readOnly)).toEqual([false, true, true, false]);
   // A parent's page lists its own statement as direct, never the child's.
-  expect(roleGrantGroups(model, '1').map(g => g.title)).toEqual(['Naming this role', 'Granted to everyone (*)']);
+  expect(roleGrantGroups(model, '1').map(g => g.title)).toEqual(['Statements that name this role', 'Granted to every user (*)']);
   expect(grantTotals(groups)).toEqual({ statements: 2, policies: 1, other: 2 });
   // Each group carries the header's count for its own rows, so the groups add up to the header.
   const sum = key => groups.reduce((n, g) => n + g.totals[key], 0);
@@ -91,4 +91,31 @@ it('lists a grandparent role as its own group after the parent', () => {
     policies: [{ rid: 'x', name: 'X', enabled: true, content: { Statement: [
       { Effect: 'Allow', Subject: ['role:g'], Action: ['Read'] }, { Effect: 'Allow', Subject: ['role:p'], Action: ['Update'] }] } }] };
   expect(roleGrantGroups(m, 'c').map(g => [g.title, g.rollup, g.readOnly])).toEqual([['Inherited from Parent', ['Update'], true], ['Inherited from Grand', ['Read'], true]]);
+});
+it('says what a role adds, what it inherits from each parent and how many statements apply to every user (*)', () => {
+  const m = structuredClone(model);
+  m.policies[0].content.Statement.push(
+    { Effect: 'Allow', Subject: '*', Action: ['Read'] }, { Effect: 'Allow', Subject: '*', Action: ['Create'] },
+    { Effect: 'Allow', Subject: ['role:owner'], Action: ['Delete', 'Read'], Resource: { Condition: { Left: 'resource.model', Comparison: '=', Right: 'RISK' } } });
+  expect(roleGrantSentence(roleGrantGroups(m, '2'))).toBe('Adds Read, Update, Delete (2 statements). Inherits Read from Risk management (1 statement). 2 statements apply to every user (*).');
+  // Nothing named: said first. The stored Deny for "*" counts nowhere.
+  expect(roleGrantSentence(roleGrantGroups(model, '1'))).toBe('Adds Read (1 statement).');
+  const child = { ...model, roles: [...model.roles, { rid: '4', id: 'child', name: 'Child', parent: '2' }] };
+  expect(roleGrantSentence(roleGrantGroups(child, '4'))).toBe('No statement names this role. Inherits Update from Risk owner (1 statement); Read from Risk management (1 statement).');
+  expect(roleGrantSentence([])).toBe('Nothing grants it anything.');
+});
+
+it('shows a group and its rows in the shared C R U D shapes: filled on all objects, a plain letter for some objects', () => {
+  const rows = [
+    { ops: ['Read'], counted: true, unconditional: false, block: '' },
+    { ops: ['Read', 'Update'], counted: true, unconditional: true, block: '' },
+    { ops: ['Delete'], counted: false, unconditional: true, block: 'Deny' },
+  ];
+  expect(groupShapes(rows)).toEqual({ Create: 'none', Read: 'all', Update: 'all', Delete: 'none' });
+  expect(groupShapes(rows.slice(0, 1))).toEqual({ Create: 'none', Read: 'condition', Update: 'none', Delete: 'none' });
+  expect(rows.map(rowShapes)).toEqual([
+    { Create: 'none', Read: 'condition', Update: 'none', Delete: 'none' },
+    { Create: 'none', Read: 'all', Update: 'all', Delete: 'none' },
+    { Create: 'none', Read: 'none', Update: 'none', Delete: 'named' },
+  ]);
 });

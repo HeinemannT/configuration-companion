@@ -10,14 +10,14 @@
 .performance-review svg { width: 16px; height: 16px; flex: none; }
 .performance-review button { min-height: 28px; font-size: var(--ui-fs-sm); gap: 6px; }
 .performance-review small { font-size: var(--ui-fs-sm); color: var(--text-secondary); }
-.performance-review .pr-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border-subtle); background: var(--layer-01); flex: none; }
+.performance-review .pr-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px var(--content-x); min-height: 45px; border-bottom: 1px solid var(--border-subtle); background: var(--layer-01); flex: none; }
 .pr-toolbar>svg { color: var(--text-secondary); }
 .pr-spacer { flex: 1; }
 .pr-saved { color: var(--text-secondary); font-size: var(--ui-fs-sm); border-left: 1px solid var(--border-subtle); padding-left: 10px; }
 .performance-review .pr-icon { padding: 4px; width: 28px; height: 28px; min-height: 28px; flex: none; }
 .performance-review .pr-icon:disabled { opacity: .4; }
 .pr-metrics { display: grid; grid-template-columns: 1fr 1fr 1.6fr 1fr; background: var(--bg); border-bottom: 1px solid var(--border-subtle); flex: none; }
-.pr-metrics>div, .pr-metrics>button { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 3px; padding: 10px 14px; min-width: 0; border: 0; border-right: 1px solid var(--layer-01); border-radius: 0; box-shadow: none; background: transparent; text-align: left; color: inherit; }
+.pr-metrics>div, .pr-metrics>button { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: var(--space-1); padding: var(--space-3) var(--space-4); min-width: 0; border: 0; border-right: 1px solid var(--layer-01); border-radius: 0; box-shadow: none; background: transparent; text-align: left; color: inherit; }
 .pr-metrics>button:hover { background: var(--layer-01); }
 .pr-metrics>*>span { font-size: var(--ui-fs-sm); color: var(--text-secondary); }
 .pr-metrics>*>b { display: flex; align-items: baseline; gap: 7px; font-size: var(--ui-fs-name); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -30,14 +30,14 @@
 .pr-search>svg { width: 13px; height: 13px; color: var(--text-secondary); }
 .pr-search input { width: 100%; min-width: 0; border: 0; outline: none; box-shadow: none; padding: 5px 0; background: transparent; font-size: var(--ui-fs-sm); }
 .pr-sidebar>select { margin: 0 8px 7px; width: calc(100% - 16px); font-size: var(--ui-fs-sm); padding: 4px 7px; min-height: 28px; }
-.pr-check-list { flex: 1; overflow: auto; min-height: 0; scrollbar-width: thin; }
+.pr-check-list { flex: 1; overflow: hidden auto; min-height: 0; scrollbar-width: thin; }
 .pr-check-list>button { display: flex; align-items: center; gap: 7px; width: 100%; border: 0; border-bottom: 1px solid var(--border-subtle); box-shadow: none; border-radius: 0; background: transparent; padding: 10px 8px; text-align: left; color: inherit; }
 .pr-check-list>button:hover { background: var(--layer-hover); }
 .pr-check-list>button[aria-pressed=true] { background: var(--brand-bg); box-shadow: inset 2px 0 var(--brand); }
 .pr-check-list>button>svg { width: 14px; color: var(--text-ok); }
 .pr-check-list>button>span:not(.pr-time) { flex: 1; min-width: 0; }
 .pr-check-list b { display: block; font-weight: 600; font-size: var(--ui-fs-sm); overflow: hidden; text-overflow: ellipsis; }
-.pr-check-list small { display: flex; align-items: center; gap: 4px; font-size: var(--ui-fs-sm); }
+.pr-check-list small { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: var(--ui-fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-check-list .pr-time { font-variant-numeric: tabular-nums; text-align: right; flex: none; }
 .pr-time small { justify-content: flex-end; }
 .pr-time svg { height: 10px; width: 10px; }
@@ -121,7 +121,7 @@
 .pr-rule-link { display: flex; align-items: center; gap: 7px; padding: 6px 0; border-top: 1px solid var(--layer-01); }
 .pr-rule-link>span { flex: 1; overflow-wrap: anywhere; }
 .pr-rule-link>svg { color: var(--text-helper); }
-.pr-status, .pr-check-footer { padding: 6px 9px; border-top: 1px solid var(--border-subtle); font-size: var(--ui-fs-sm); color: var(--text-secondary); display: flex; align-items: center; gap: 7px; flex: none; min-height: 28px; }
+.pr-status, .pr-check-footer { padding: var(--space-1) var(--space-2); border-top: 1px solid var(--border-subtle); font-size: var(--ui-fs-sm); color: var(--text-secondary); display: flex; align-items: center; gap: 7px; flex: none; min-height: 28px; }
 .pr-status>span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pr-status progress { height: 6px; width: 90px; accent-color: var(--brand); }
 .pr-check-footer>span { margin-left: auto; }
@@ -168,3 +168,24 @@
 .pr-comparison td:first-child>button { display: block !important; overflow-wrap: anywhere; }
 .pr-comparison :is(th,td):nth-child(n+2):nth-child(-n+4) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pr-comparison td:last-child { min-width: 110px; }
+/* The page's first column of text starts on the content edge. */
+.pr-metrics>:first-child, .pr-status { padding-left: var(--content-x); }
+
+/* Start page, before the first measurement: what Analyze does on the left, what the saved
+ * policies already show on the right. Both columns start at the content inset. */
+.pr-status[hidden] { display: none; }
+.pr-start { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start; gap: var(--space-6, 32px); padding: var(--space-5, 24px) var(--content-x); background: var(--bg); }
+.pr-start-run { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); }
+.pr-start-run h2 { font-size: var(--ui-fs-name); }
+.pr-start-run p { color: var(--text-secondary); max-width: 46ch; }
+.pr-start-run ul { margin: var(--space-2) 0 0; padding: var(--space-3) 0 0; list-style: none; border-top: 1px solid var(--border-subtle); align-self: stretch; display: grid; gap: var(--space-2); color: var(--text-secondary); }
+.pr-start-found { border-left: 1px solid var(--border-subtle); padding-left: var(--space-6, 32px); min-width: 0; align-self: stretch; }
+.pr-start-found .pr-heading { padding: 0 0 var(--space-2); min-height: 0; background: none; border: 0; }
+.pr-start-found>details { margin: var(--space-2) 0 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-2); background: var(--bg); overflow: hidden; }
+.pr-start-found>details>summary { background: var(--layer-01); padding: 10px; }
+.pr-start-found>details[open]>summary { border-bottom: 1px solid var(--border-subtle); }
+.pr-start-none { color: var(--text-secondary); padding: var(--space-3) 0; }
+@media (max-width: 900px) {
+  .pr-start { grid-template-columns: minmax(0, 1fr); }
+  .pr-start-found { border-left: 0; padding-left: 0; border-top: 1px solid var(--border-subtle); padding-top: var(--space-4); }
+}

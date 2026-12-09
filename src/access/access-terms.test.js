@@ -1,15 +1,17 @@
 import { expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import * as terms from './access-terms';
-import { unsavedCount, statementLabel, statementCount, PART, UNDECIDED, NAMING_THIS_ROLE, currentWords } from './access-terms';
+import { unsavedCount, statementLabel, statementRef, statementCount, PART, UNDECIDED, NAMING_THIS_ROLE, EVERY_USER, EVERY_USER_START, GRANTED_TO_EVERY_USER, currentWords } from './access-terms';
 import { MARKS } from './matrix-grid.js';
 
 it('says one thing one way', () => {
   expect([unsavedCount(1), unsavedCount(3)]).toEqual(['1 unsaved change', '3 unsaved changes']);
-  expect([statementLabel(0), statementCount(1), statementCount(2)]).toEqual(['Statement 1', '1 statement', '2 statements']);
+  expect([statementLabel(0), statementRef('Record owners', 0), statementCount(1), statementCount(2)]).toEqual(['#1', 'Record owners #1', '1 statement', '2 statements']);
   expect(Object.values(PART)).toEqual(['Who', 'Can', 'On']);
   expect([MARKS.unresolved.word, MARKS.unresolved.legend]).toEqual([UNDECIDED, UNDECIDED]);
-  expect(NAMING_THIS_ROLE).toBe('Naming this role');
+  expect(NAMING_THIS_ROLE).toBe('Statements that name this role');
+  // The subject "*" is every user (*); "Everyone" is only the role.
+  expect([EVERY_USER, EVERY_USER_START, GRANTED_TO_EVERY_USER]).toEqual(['every user (*)', 'Every user (*)', 'Granted to every user (*)']);
 });
 
 it('rewrites history entries stored before the current words', () => {
@@ -23,7 +25,7 @@ it('rewrites history entries stored before the current words', () => {
  *  screens now call a statement, an unsaved change, or Save. */
 const RETIRED = [
   'Pending edits', 'pending edits', 'Not resolved', 'cannot be decided here', '>Rules<', 'local changes', 'captured configuration',
-  'Directly on this role', 'Collapse rules', 'Policy / rule', 'Open rule', 'Your draft matches', 'Export draft', 'Draft changes are not included',
+  'Directly on this role', 'Naming this role', 'Granted to everyone', 'Everyone (*)', 'via Everyone', 'any of</span>', '>any of<', 'Collapse rules', 'Policy / rule', 'Open rule', 'Your draft matches', 'Export draft', 'Draft changes are not included',
   'Pending edit', 'Pending JSON edit', 'Pending membership', 'records with unsaved', 'no operation', 'No operation', 'Saved to ',
   /\b(?:Update|Open|In|JSON|local|Local|the|this|complete|current|Resolve these JSON|Resolve this JSON) drafts?\b/,
   /\bDrafts? (?:are|and|could|storage|save)\b/,

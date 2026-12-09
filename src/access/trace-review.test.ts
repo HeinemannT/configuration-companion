@@ -104,7 +104,7 @@ it('shows per-rule and predicate engine timings, keeping missing measurements di
   trace.children[0].children[0].durationMs=0;
   document.body.innerHTML=renderEngineTrace(trace,()=>true,{open:['0']});
   expect(document.querySelector('[data-engine-row="0"] .er-time')?.textContent).toBe('8.13 ms');
-  expect(document.querySelector('[data-engine-row="1"] .er-time')?.textContent).toBe('—');
+  expect(document.querySelector('[data-engine-row="1"] .er-time')?.textContent).toBe('–');
   expect(document.querySelector('[data-engine-path="0.0"] .trace-timing')?.textContent).toBe('0 ms');
   expect(document.querySelector('.er-detail td[colspan]')?.getAttribute('colspan')).toBe('7');
 });

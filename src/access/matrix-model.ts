@@ -2,6 +2,7 @@ import { PBAC_ACTIONS, pbacActions, pbacEffect } from './pbac-syntax';
 import { evaluateMatrixExpression, coverageStatus, conditionKinds, matrixTypeGraph, CONDITION_KINDS, EXCLUDED, DEFINITE, CONDITIONAL, UNRESOLVED, type ConditionKind } from './matrix-evaluation';
 export { typeMatch, collectMatrixReferences } from './matrix-evaluation';
 import type { PolicyJson } from './schema-model';
+import { isEveryoneRole } from './everyone-role';
 const list = (value: unknown): any[] => Array.isArray(value) ? value : [value];
 
 export function matrixTypeGroup(type: string): string {
@@ -182,6 +183,51 @@ export function createMatrixIndex(model: PolicyJson, classes: Record<string, unk
     ownAnyFacts.set(rid, bits); return bits;
   }
   const own = (rid: string, type: string) => summaryFrom(type === ANY_TYPE ? ownAny(rid) : ownRow(rid)[columnAt.get(type) as number] ?? 0);
+  // Coverage without the statements for every user (Subject "*"): what the role and its parent
+  // roles grant. The role page's Can do grid, and the matrix with every user (*) left out.
+  const addedFacts = new Map<string, Uint32Array>(), addedAnyFacts = new Map<string, number>();
+  function addedRow(rid: string): Uint32Array {
+    if (addedFacts.has(rid)) return addedFacts.get(rid) as Uint32Array;
+    const result = new Uint32Array(columns.length), { ids, candidates } = roleContext(rid);
+    for (const rule of candidates) if (rule.statement.Subject !== '*') merge(result, compile(rule, ids));
+    addedFacts.set(rid, result); return result;
+  }
+  function addedAny(rid: string): number {
+    if (addedAnyFacts.has(rid)) return addedAnyFacts.get(rid) as number;
+    const { ids, candidates } = roleContext(rid);
+    let bits = 0;
+    for (const rule of candidates) if (rule.statement.Subject !== '*') bits |= anyBits(rule, ids);
+    addedAnyFacts.set(rid, bits); return bits;
+  }
+  /** A cell without the statements for every user (*). */
+  const added = (rid: string, type: string) => summaryFrom(type === ANY_TYPE ? addedAny(rid) : addedRow(rid)[columnAt.get(type) as number] ?? 0);
+  // What a matched type test supports, without the statements for every user (*): the matrix's
+  // "Only types a statement names" with every user (*) left out.
+  const typedAddedFacts = new Map<string, Uint32Array>();
+  function typedAddedRow(rid: string): Uint32Array {
+    if (typedAddedFacts.has(rid)) return typedAddedFacts.get(rid) as Uint32Array;
+    const result = new Uint32Array(columns.length), { ids, candidates } = roleContext(rid);
+    for (const rule of candidates) if (rule.statement.Subject !== '*') merge(result, compileTyped(rule, ids));
+    typedAddedFacts.set(rid, result); return result;
+  }
+  const typedAdded = (rid: string, type: string) => summaryFrom(typedAddedRow(rid)[columnAt.get(type) as number] ?? 0);
+  // What every user has: the Everyone role's row when the server has one (every user holds it,
+  // so its own statements count too), else the statements for every user (*) alone. The matrix
+  // draws a role's grant in the secondary colour when every user has it too.
+  const everyoneRole = roles.find((r: PolicyJson) => isEveryoneRole(r));
+  let baseFacts: Uint32Array | undefined, baseAny: number | undefined;
+  function baseRow(): Uint32Array {
+    if (everyoneRole) return row(everyoneRole.rid);
+    if (!baseFacts) { baseFacts = new Uint32Array(columns.length); for (const rule of everyone) merge(baseFacts, compile(rule, new Set())); }
+    return baseFacts;
+  }
+  function baseAnyBits(): number {
+    if (everyoneRole) return anyOf(everyoneRole.rid);
+    if (baseAny === undefined) { baseAny = 0; for (const rule of everyone) baseAny |= anyBits(rule, new Set()); }
+    return baseAny;
+  }
+  /** What every user (*) has on a type. */
+  const everyUser = (type: string) => summaryFrom(type === ANY_TYPE ? baseAnyBits() : baseRow()[columnAt.get(type) as number] ?? 0);
   const inspected = new Map<string, PolicyJson>();
   function cell(rid: string, type: string): PolicyJson {
     const key = rid + '|' + type;
@@ -211,5 +257,5 @@ export function createMatrixIndex(model: PolicyJson, classes: Record<string, unk
     if (inspected.size >= 32) inspected.delete(inspected.keys().next().value as string);
     inspected.set(key, result); return result;
   }
-  return { roles, columns, cell, summary, own, typed, rules };
+  return { roles, columns, cell, summary, own, typed, added, typedAdded, everyUser, rules };
 }

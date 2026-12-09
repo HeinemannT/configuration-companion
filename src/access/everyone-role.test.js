@@ -28,6 +28,6 @@ it('merges the statements naming the Everyone role with the "*" statements into 
 });
 
 it('leaves other roles with their own groups', () => {
-  expect(roleGrantGroups(model('risk_review', 'Risk review'), '1').map(g => g.title)).toEqual(['Naming this role', 'Granted to everyone (*)']);
+  expect(roleGrantGroups(model('risk_review', 'Risk review'), '1').map(g => g.title)).toEqual(['Statements that name this role', 'Granted to every user (*)']);
   expect(mergeEveryoneGroups([])).toEqual([]);
 });

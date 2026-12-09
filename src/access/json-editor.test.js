@@ -180,18 +180,18 @@ it('folds without changing policy text, restores semantic labels, and reveals er
     editor.foldRules();
     expect(editor.layout().folds).toHaveLength(2);
     expect([...parent.querySelectorAll('.pbac-fold')].map(e=>e.textContent)).toEqual(expect.arrayContaining([
-      expect.stringContaining('Statement 1 · Allow · Read · 1 error'),expect.stringContaining('Statement 2 · Deny · Delete')
+      expect.stringContaining('#1 · Allow · Read · 1 error'),expect.stringContaining('#2 · Deny · Delete')
     ]));
     const bookmark=editor.bookmark(),layout=editor.layout();editor.destroy();
     editor=createJSONEditor(parent,source,changed,()=>{},bookmark);
-    expect(parent.querySelector('.pbac-fold')?.textContent).toContain('Statement 1 · Allow · Read');
+    expect(parent.querySelector('.pbac-fold')?.textContent).toContain('#1 · Allow · Read');
     expect(editor.layout()).toEqual(layout);
     editor.revealIssue(0);
     const view=EditorView.findFromDOM(parent.querySelector('.cm-editor')),selection=view.state.selection.main;
     expect(view.state.sliceDoc(selection.from,selection.to)).toBe('"contains any"');
     expect(editor.layout().folds).toHaveLength(1);
     editor.foldRules(true);expect(editor.layout().folds).toHaveLength(1);
-    expect(parent.querySelector('.pbac-fold')?.textContent).toContain('Statement 2');
+    expect(parent.querySelector('.pbac-fold')?.textContent).toContain('#2');
     editor.destroy();editor=createJSONEditor(parent,source,changed,()=>{},undefined,{layout});
     expect(editor.layout()).toEqual(layout);
     editor.destroy();editor=createJSONEditor(parent,source+' ',changed,()=>{},undefined,{layout});

@@ -2,7 +2,7 @@ const precise = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const whole = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 
 export function formatTraceMs(ms: unknown): string {
-  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—';
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '–';
   if (ms > 0 && ms < 0.01) return '<0.01 ms';
   return (ms < 100 ? precise : whole).format(ms) + ' ms';
 }

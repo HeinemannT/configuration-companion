@@ -73,6 +73,15 @@ import { mbPhrase, chromeLedgerStorage, SCRIPT_COST, ScriptLedger, type LedgerSt
 
 export type LoadClass = 'user' | 'background';
 
+/** The kind of post a governor wait belongs to: user, low-priority user
+ *  (request-class lowPrioritySignal), background, or background the user
+ *  asked for. A wait read for one lane is never another lane's. */
+export type WaitLane = 'user' | 'low' | 'background' | 'asked';
+
+export function waitLane(cls: LoadClass, asked = false, low = false): WaitLane {
+  return cls === 'background' ? (asked ? 'asked' : 'background') : (low ? 'low' : 'user');
+}
+
 export interface Bucket { capacity: number; perMinute: number }
 
 export const GOVERNOR = {
@@ -273,6 +282,8 @@ export class LoadGovernor {
   private overloadUntil = 0;
   private overloadDetail = '';
   private waiting: { waitMs: number; at: number } | null = null;
+  /** The last wait per lane (`waiting` is the last of any lane). */
+  private readonly laneWaits = new Map<WaitLane, { waitMs: number; at: number }>();
   private readonly listeners = new Set<() => void>();
   /** Called when waiting posts must be looked at again (an overload). */
   subscribe(fn: () => void): () => void { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -461,7 +472,7 @@ export class LoadGovernor {
    *  background post during an overload cool-down is refused (-1); one that
    *  carries new script text once the script budget is used, too (-2),
    *  unless the user asked for it (`asked`, request-class). */
-  admit(cls: LoadClass, cost: PostCost, asked = false): number {
+  admit(cls: LoadClass, cost: PostCost, asked = false, low = false): number {
     const t = this.now();
     if (cls === 'background' && t < this.overloadUntil) return -1;
     if (cls === 'background' && !asked && this.scriptBudgetUsed() && this.newScriptChars(cost.scripts) > 0) return -2;
@@ -474,11 +485,15 @@ export class LoadGovernor {
     }
     const wait = Math.max(0, ...parts);
     this.waiting = wait ? { waitMs: wait, at: t } : null;
+    const lane = waitLane(cls, asked, low);
+    if (wait) this.laneWaits.set(lane, { waitMs: wait, at: t });
+    else this.laneWaits.delete(lane);
     return wait;
   }
 
-  /** A post starts: take its commands (commandDebit) and full reads. */
-  start(cls: LoadClass, cost: PostCost, waitedMs: number): void {
+  /** A post starts: take its commands (commandDebit) and full reads. `lane`
+   *  ends that lane's wait (default: the plain lane of `cls`). */
+  start(cls: LoadClass, cost: PostCost, waitedMs: number, lane: WaitLane = waitLane(cls)): void {
     const t = this.now();
     const debit = this.startDebit(cls, cost);
     if (measuredOnly(cls, cost)) this.measuredStarts.set(cost, debit);
@@ -492,6 +507,7 @@ export class LoadGovernor {
     this.counters.fullReads += cost.fullReads;
     if (waitedMs > 0) { this.counters.queued++; this.counters.queuedMs += waitedMs; }
     this.waiting = null;
+    this.laneWaits.delete(lane);
   }
 
   /** The answer of a post: charge its bytes and, for a post of index reads
@@ -562,11 +578,13 @@ export class LoadGovernor {
     for (const fn of this.listeners) { try { fn(); } catch { /* a listener must not stop the others */ } }
   }
 
-  state(): LoadState {
+  state(lane?: WaitLane): LoadState {
     const t = this.now();
     if (t < this.overloadUntil) return { state: 'overloaded', until: this.overloadUntil, detail: this.overloadDetail };
-    // What is left of the wait (the post may still be held when this is read).
-    const left = this.waiting ? this.waiting.at + this.waiting.waitMs - t : 0;
+    // What is left of the wait (the post may still be held when this is read):
+    // with `lane`, that lane's own wait, else the last wait of any lane.
+    const w = lane ? this.laneWaits.get(lane) : this.waiting;
+    const left = w ? w.at + w.waitMs - t : 0;
     if (left > 0) return { state: 'waiting', waitMs: left, reason: 'budget' };
     if (t < this.slowUntil) return { state: 'slow', until: this.slowUntil };
     return { state: 'ok' };

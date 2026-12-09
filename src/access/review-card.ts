@@ -29,12 +29,12 @@ export function differencesHtml(diffs: Difference[], { added = false, removed = 
 }
 
 export interface CardTarget { policyName: string; policyId?: string; statementIndex?: number; server: string }
-/** "Saves to DEV QA · policy Record owners record_owner_access, statement 1": where
+/** "Saves to DEV QA · policy Record owners #1 record_owner_access": where
  *  the change goes once saved. Nothing on the card is saved yet. */
 export function targetHtml(t: CardTarget): string {
-  const policy = `policy <b>${esc(t.policyName)}</b>${t.policyId ? ` <code>${esc(t.policyId)}</code>` : ''}`;
-  const statement = t.statementIndex === undefined ? '' : ', ' + esc(statementLabel(t.statementIndex).toLowerCase());
-  return `<p class="rv-target">Saves to <b>${esc(t.server)}</b> · ${policy}${statement}</p>`;
+  const statement = t.statementIndex === undefined ? '' : ' ' + esc(statementLabel(t.statementIndex));
+  const policy = `policy <b>${esc(t.policyName)}</b>${statement}${t.policyId ? ` <code>${esc(t.policyId)}</code>` : ''}`;
+  return `<p class="rv-target">Saves to <b>${esc(t.server)}</b> · ${policy}</p>`;
 }
 
 interface ScopeRow { kind?: string; field?: string; source?: string; name?: string }

@@ -38,7 +38,7 @@ export function parseProblem(text) {
 
 /** The context panel is a drawer below this width, so the role page and rules keep their width.
  *  Same width as the drawer rule in access-workspace.css. */
-export const CONTEXT_DRAWER_BELOW = 1000;
+export const CONTEXT_DRAWER_BELOW = 1240;
 /** The lists (explorer) are a drawer below this width. Same width as access-workspace.css. */
 export const EXPLORER_DRAWER_BELOW = 760;
 /** JSON beside Rules needs room for both: the lists (about 250 px) plus two panes of about 540 px. */

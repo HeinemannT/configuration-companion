@@ -391,6 +391,25 @@ describe('BrowseTab', () => {
     show();
     expect(panel.querySelector('.bw-row[role="treeitem"]')).toBeNull();
   });
+
+  it('two quick Locate clicks on one row: the older answer does not end the newer one', () => {
+    const { tab, sent, panel, show } = setup();
+    tab.activate();
+    tab.handleMessage({ type: 'BROWSE_TREE_DATA', rid: PAGE, environment: 'p@x', ok: true, tree });
+    show();
+    const button = () => panel.querySelector<HTMLElement>(`[data-rid="${DATE}"] [data-act="locate"]`)!;
+    button().click();
+    button().click();
+    const reqs = sent.filter(m => m.type === 'LOCATE_ON_PAGE').map(m => (m as { req?: number }).req);
+    expect(reqs).toHaveLength(2);
+    expect(reqs[1]).toBeGreaterThan(reqs[0]!);
+    vi.advanceTimersByTime(300);
+    expect(button().getAttribute('aria-busy')).toBe('true');
+    tab.handleMessage({ type: 'LOCATE_RESULT', rid: DATE, req: reqs[0], found: null, why: 'not-shown' });
+    expect(button().getAttribute('aria-busy')).toBe('true');
+    tab.handleMessage({ type: 'LOCATE_RESULT', rid: DATE, req: reqs[1], found: DATE });
+    expect(button().getAttribute('aria-busy')).toBeNull();
+  });
 });
 
 describe('BrowseTab with a superseded page read', () => {

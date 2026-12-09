@@ -3,11 +3,42 @@ import { readFileSync } from 'node:fs';
 
 const css = readFileSync('src/access/access-workspace.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 const rule = (selector) => css.split('}').filter(r => r.split('{')[0].split(',').map(s => s.trim()).includes(selector)).map(r => r.split('{')[1] ?? '').join(';');
+const matrixCss = readFileSync('src/access/access-matrix.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const matrixRule = (selector) => matrixCss.split('}').filter(r => r.split('{')[0].split(',').map(s => s.trim()).includes(selector)).map(r => r.split('{')[1] ?? '').join(';');
 
 describe('access workspace layout', () => {
+  it('draws the shell as two surfaces with one seam and a single content inset', () => {
+    expect(rule('.explorer.ui')).toContain('background: var(--layer-01)');
+    const base = readFileSync('src/access/access-base.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(base).not.toMatch(/\.splitter:after \{[^}]*background/);
+    expect(base).not.toMatch(/\.explorer \{ border-right/);
+    expect(css).toMatch(/--content-x: 24px/);
+    for (const sel of ['.rp-sec', '.rules-pane', '.editor .record-header']) expect(rule(sel), sel).toContain('var(--content-x)');
+    // The list scrolls right up to the seam: no right padding on the explorer, a stable thin
+    // gutter, and a thumb that shows only while the list is pointed at or focused.
+    expect(rule('.explorer.ui')).toMatch(/padding: 0 0 var\(--space-2\) var\(--space-2\)/);
+    expect(rule('#tree')).toContain('scrollbar-gutter: stable');
+    expect(rule('#tree')).toContain('scrollbar-color: transparent transparent');
+    expect(css).toMatch(/#tree:is\(:hover, :focus-within\) \{ scrollbar-color: var\(--border-strong\) transparent; \}/);
+    // The open statement's detail carries no bar on its left.
+    expect(rule('.gt-detail')).not.toMatch(/border-left/);
+    expect(matrixRule('.mside:not(:has(.ch))')).toContain('display: none');
+  });
+  it('gives the statement\'s top condition group a definite width, so its height is not measured at zero width', () => {
+    expect(rule('.xv.col > .logic-group')).toContain('width: 100%');
+  });
   it('keeps the matrix band label inside its type column', () => {
-    expect(rule('.mb .mc.type')).toContain('overflow: hidden');
-    expect(rule('.band-toggle .ct')).toContain('text-overflow: ellipsis');
+    expect(matrixRule('.mb .mc.type')).toContain('overflow: hidden');
+    expect(matrixRule('.band-toggle .ct')).toContain('text-overflow: ellipsis');
+  });
+  it('defines the matrix column width once, for C R U D and one operation alike, secondary cells without opacity', () => {
+    const all = ['access-workspace.css', 'access-matrix.css'].map(f => readFileSync('src/access/' + f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')).join('\n');
+    expect(all.match(/--mx-role\s*:/g)).toHaveLength(1);
+    expect(matrixRule('.mx')).toContain('--mx-role: 120px');
+    expect(all).not.toMatch(/\.(m|lw)\.inh\b/);
+    expect(matrixRule('.lw.secondary')).toContain('color: var(--text-helper)');
+    // The hover card is a hint popover anchored to the hovered cell.
+    expect(matrixRule('.mx-hint')).toContain('position-anchor: --mx-hint');
   });
   it('gives every icon-and-input search field one focus ring, drawn by the shared .ui-search rule', () => {
     const strip = file => readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -39,6 +70,12 @@ describe('access workspace layout', () => {
     expect(rule('.document-tabs')).toContain('overflow-x: auto');
     expect(rule('.document-tabs')).toContain('flex: 1 1 0');
     expect(rule('.document-tabs .doc-tab')).toContain('flex: none');
+    // Tabs up to 220 px; an overflowing strip fades at its edges and lists every tab behind one button.
+    expect(rule('.document-tabs .doc-tab')).toContain('max-width: 220px');
+    expect(css).not.toMatch(/\.doc-tab \{[^}]*max-width: (168|200)px/);
+    expect(rule('.document-tabs')).toContain('animation-timeline: scroll(self inline)');
+    expect(rule('.document-tabs')).toMatch(/mask-image: linear-gradient/);
+    expect(records).toMatch(/id="tabs"[\s\S]*data-command="tabs-list"/);
     expect([...css.matchAll(/@media \(max-width: (\d+)px\) \{([\s\S]*?)\n\}/g)].filter(([, , body]) => body.includes('.document-tabs'))).toEqual([]);
   });
   it('sets the sentence pickers as inline tokens: line height, one baseline rule, wrapping like text', () => {
@@ -86,8 +123,12 @@ describe('access workspace layout', () => {
   });
   it('lays the role grants out as one table: fixed columns under one sticky header, C R U D cells, no Allow column', () => {
     expect(rule('.gt')).toMatch(/--gt-cols: 22px minmax\(0, 1fr\) 40px 96px minmax\(0, 1\.2fr\) 28px/);
-    expect(rule('.gt-row')).toContain('grid-template-columns: var(--gt-cols)');
-    expect(rule('.gt-cells')).toContain('grid-template-columns: repeat(4, 22px)');
+    // One grid; each row is a subgrid of it, so all rows share column edges.
+    expect(rule('.gt')).toContain('grid-template-columns: var(--gt-cols)');
+    expect(rule('.gt-row')).toContain('grid-template-columns: subgrid');
+    // The column letters sit over the four 18 px slots of the shared C R U D notation.
+    expect(rule('.gt-cells abbr')).toMatch(/display: inline-block; width: 18px/);
+    expect(readFileSync('src/access/crud-notation.css', 'utf8')).toMatch(/\.crud-slot \{ display: inline-block; width: 18px;/);
     expect(rule('.gt-head')).toMatch(/position: sticky/);
     // The ID column appears only where the page is wide enough.
     expect(rule('.gt-c-id')).toContain('display: none');
@@ -108,9 +149,13 @@ describe('access workspace layout', () => {
     const strip = file => readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     for (const file of ['access-base.css', 'access-test.css', 'access-performance.css'])
       expect(strip('src/access/' + file), file).not.toMatch(/(^|[},])\s*(#tree(:has\([^{]*\))?|\.collection-list|\.collection(\+\.collection)?|\.tree-row(\.selected|:hover)?|\.tree-label|\.tree-name[\w-]*|\.folder-count)\s*[{,]/);
-    // Middle ellipsis: the start shrinks, the tail stays; counts right-aligned in tabular figures.
-    expect(rule('.explorer .tree-name-start')).toContain('text-overflow: ellipsis');
-    expect(rule('.explorer .tree-name-end')).toContain('max-width: 78%');
+    // One cut, at the end; a policy name may take two lines. Counts right-aligned in tabular figures.
+    expect(css).toMatch(/--tree-width: 280px;/);
+    expect(rule('.explorer .tree-name')).toContain('text-overflow: ellipsis');
+    expect(rule('.explorer .tree-row[data-kind=policy] .tree-name')).toContain('-webkit-line-clamp: 2');
+    expect(css).not.toMatch(/tree-name-(start|end)/);
+    // Assignment paths in Roles mode are one level lighter than roles.
+    expect(rule('.explorer .tree-row.definition-tree-row')).toContain('color: var(--text-helper)');
     expect(rule('.explorer .tree-row .folder-count')).toContain('font-variant-numeric: tabular-nums');
     // All / Roles / Policies is a segmented control, like Editor / Matrix.
     expect(readFileSync('src/access/access.html', 'utf8')).toContain('id="search-scopes" class="seg" role="group"');
@@ -137,9 +182,9 @@ describe('access role page layout rules', () => {
     // A flex button cannot show an ellipsis; the parent role's name is an inline block.
     expect(rule('.gt-group .gt-title .link-button')).toMatch(/display: inline-block;[\s\S]*max-width: 100%;[\s\S]*text-overflow: ellipsis/);
   });
-  it('turns the details pane into a drawer below 1000 px and the lists below 760 px, as the workspace does', async () => {
+  it('turns the details pane into a drawer below 1240 px and the lists below 760 px, as the workspace does', async () => {
     const { CONTEXT_DRAWER_BELOW, EXPLORER_DRAWER_BELOW } = await import('./statement-lines.js');
-    expect([CONTEXT_DRAWER_BELOW, EXPLORER_DRAWER_BELOW]).toEqual([1000, 760]);
+    expect([CONTEXT_DRAWER_BELOW, EXPLORER_DRAWER_BELOW]).toEqual([1240, 760]);
     expect(media(CONTEXT_DRAWER_BELOW - 1)).toMatch(/\.context-panel \{ position: absolute;/);
     expect(media(EXPLORER_DRAWER_BELOW - 1)).toMatch(/\.explorer \{ position: absolute;/);
     expect(media(EXPLORER_DRAWER_BELOW - 1)).toContain('grid-template-columns: 0 0 minmax(0, 1fr)');

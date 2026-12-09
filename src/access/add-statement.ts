@@ -3,7 +3,7 @@
 // other policy, then "New policy…". The new statement grants nothing until the
 // user picks what it can do; it is unsaved until the review.
 import type { PolicyJson } from './schema-model';
-import { NAMING_THIS_ROLE } from './access-terms';
+import { POLICIES_NAMING_THIS_ROLE } from './access-terms';
 
 export const NEW_POLICY = '\u0000new-policy';
 const NAME_ORDER = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -22,7 +22,7 @@ export function policyChoices(policies: PolicyRecord[], role: RoleRecord, where:
   // By the name as shown: stored names may start with spaces, and case and digits sort as a reader expects.
   const byName = (a: PolicyRecord, b: PolicyRecord) => NAME_ORDER.compare(a.name.trim(), b.name.trim()) || a.id.localeCompare(b.id);
   const naming = policies.filter(p => namesRole(p, role.id)).sort(byName), rest = policies.filter(p => !namesRole(p, role.id)).sort(byName);
-  return [...naming.map(p => row(p, NAMING_THIS_ROLE)), ...rest.map(p => row(p, 'All policies')),
+  return [...naming.map(p => row(p, POLICIES_NAMING_THIS_ROLE)), ...rest.map(p => row(p, 'All policies')),
     { rid: NEW_POLICY, label: 'New policy…', secondary: 'Starts with a statement for ' + role.name, group: 'New', icon: 'plus', depth: 0 }];
 }
 

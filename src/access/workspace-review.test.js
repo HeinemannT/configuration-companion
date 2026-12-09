@@ -40,14 +40,14 @@ it('reviews changes as sentences, steps through them and reverts one, then saves
   // Only the differing value is shown, on the After side; the Before side has nothing and is left out.
   const first = $('.policy-changes .rv-delta');
   expect([first.querySelector('.rv-field').textContent, [...first.querySelectorAll('.bf > span:first-child')].map(s => s.textContent), first.querySelector('.rv-vals').textContent]).toEqual(['Can', ['After'], '+added: Update']);
-  expect($('.policy-changes .rv-target').textContent).toBe('Saves to Interaction QA · policy Risk review access risk_review_policy, statement 1');
+  expect($('.policy-changes .rv-target').textContent).toBe('Saves to Interaction QA · policy Risk review access #1 risk_review_policy');
   await click('[data-command="review"]');
   expect($('.review-title').textContent).toContain('Review 2 unsaved changes');
   expect($$('.rv')).toHaveLength(2);
-  expect($('.rv.sel').textContent).toContain('statement 1');
+  expect($('.rv.sel').textContent).toContain('Risk review access #1');
   await click('[data-command="review-step"][data-step="1"]');
-  expect($('.rv.sel').textContent).toContain('new statement 3');
-  expect($('.rv.sel .rv-diffs').textContent).toBe('Added statement 3. It applies to every user.');
+  expect($('.rv.sel').textContent).toContain('Risk review access #3 (new)');
+  expect($('.rv.sel .rv-diffs').textContent).toBe('Added statement #3. It applies to every user.');
   await click('.rv.sel [data-command="revert-statement-change"]');
   expect(stored().policies[0].content.Statement).toHaveLength(2);
   expect($('.review-title').textContent).toContain('Review 1 unsaved change');

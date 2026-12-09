@@ -23,11 +23,11 @@ function decls(css) {
 const html = readFileSync('src/access/access.html', 'utf8');
 const LINKED = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(m => m[1]);
 /** The agreed list, in load order. */
-const AGREED = ['../styles/tokens.css', 'access-base.css', 'pbac-highlighting.css', 'access-test.css', 'access-performance.css', '../styles/ui.css', 'access-workspace.css'];
+const AGREED = ['../styles/tokens.css', 'access-base.css', 'pbac-highlighting.css', 'access-test.css', 'access-performance.css', '../styles/ui.css', '../styles/help-tip.css', 'access-workspace.css', 'crud-notation.css', 'access-matrix.css'];
 /** Access sheets checked for literals. pbac-highlighting.css is left out on purpose: it is
  * the JSON editor's syntax palette, generated from pbac-highlighting.js and compared
  * byte for byte with it (pbac-palette.test.js), so its colours live in that module. */
-const CHECKED = ['access-base.css', 'access-test.css', 'access-performance.css', 'access-workspace.css'].map(f => 'src/access/' + f);
+const CHECKED = ['access-base.css', 'access-test.css', 'access-performance.css', 'access-workspace.css', 'crud-notation.css', 'access-matrix.css'].map(f => 'src/access/' + f);
 const PALETTE = 'src/access/pbac-highlighting.css';
 
 describe('Access stylesheets', () => {
@@ -61,7 +61,7 @@ describe('Access stylesheets', () => {
 
   it('keeps radii and type sizes on the scale', () => {
     const RADIUS = /^((0|50%|var\(--radius-(0|1|2|sm|md|lg|round)\)|inherit)(\s+|$))+$/;
-    const SIZE = /^(var\(--ui-fs-(xs|sm|base|name)\)|inherit|1em|100%)$/;
+    const SIZE = /^(var\(--ui-fs-(xs|sm|base|name|heading|title)\)|inherit|1em|100%)$/;
     const found = [];
     for (const file of CHECKED) for (const d of decls(read(file))) {
       if (/radius$/.test(d.prop) && !RADIUS.test(d.value)) found.push(`${file}: ${d.sel} → ${d.prop}: ${d.value}`);

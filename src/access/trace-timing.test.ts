@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { formatTraceMs, renderTestTiming } from './trace-timing';
-it.each([[0,'0 ms'],[0.00001,'<0.01 ms'],[12.345,'12.35 ms'],[1234.5,'1,235 ms'],[undefined,'—'],[-1,'—']])('formats %s as %s', (input, expected) => {
+it.each([[0,'0 ms'],[0.00001,'<0.01 ms'],[12.345,'12.35 ms'],[1234.5,'1,235 ms'],[undefined,'–'],[-1,'–']])('formats %s as %s', (input, expected) => {
   expect(formatTraceMs(input)).toBe(expected);
 });
 it('distinguishes server time from the wait for the test response and omits unavailable timings', () => {

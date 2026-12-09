@@ -1,0 +1,14 @@
+/* One notation for Create / Read / Update / Delete (crud-notation.ts). Four fixed slots,
+ * one mark each: a plain dark letter = granted (the normal case), a filled chip = on all
+ * objects with no condition (rare), a quiet dash = not granted. Secondary (grey letter, light
+ * chip; text colour, never opacity) for what the reader need not look at first. No boxes.
+ * The slots are inline blocks so innerText keeps one line. */
+.crud { display: inline-block; white-space: nowrap; line-height: 18px; vertical-align: middle; }
+.crud-slot { display: inline-block; width: 18px; height: 18px; border-radius: var(--radius-1); text-align: center; vertical-align: top;
+  font: 600 var(--ui-fs-xs)/18px var(--font-ui); color: var(--text-primary); }
+.crud-slot[data-shape=all] { background: var(--text-secondary); color: var(--text-on-color); }
+.crud-slot[data-shape=none] { font-weight: 400; color: var(--text-placeholder); }
+.crud-slot[data-shape=named] { font-weight: 500; color: var(--text-helper); text-decoration: line-through; }
+.crud-slot[data-shape=unknown] { font-weight: 400; color: var(--text-placeholder); }
+.crud-slot.secondary { color: var(--text-helper); font-weight: 500; }
+.crud-slot.secondary[data-shape=all] { background: var(--layer-active); color: var(--text-secondary); }

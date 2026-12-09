@@ -96,9 +96,11 @@ it('keeps per-action certainty and unresolved evidence out of default coverage',
   expect(index.cell('1','Scorecard').rules.map(r=>r.policy.rid)).toEqual(['1','2','3','4']);
   expect(index.summary('1','Scorecard')).toMatchObject({conditionalActions:['Update','Delete'],unresolvedActions:['Create'],kinds:{Update:['some'],Delete:['related']}});
   const types=(lens,s)=>transposeMatrix(index,{...matrixGridState(),lens,...s}).rows.filter(r=>r.kind==='type');
-  // Hide empty keeps only answers that grant something; the unreadable Create question stays a '?' in the counts.
+  // "Only types a statement names": the unreadable Create statement names no type, so no row and
+  // no count claims it (rows and counts use one rule). With every type shown it stays a '?' in the counts.
   expect(types('Create',{})).toHaveLength(0);
-  expect([...transposeMatrix(index,{...matrixGridState(),lens:'Create'}).bands[0].counts.values()][0].text).toMatch(/\?/);
+  expect([...transposeMatrix(index,{...matrixGridState(),lens:'Create'}).bands[0].counts.values()][0].text).toBe('0 of 1');
+  expect([...transposeMatrix(index,{...matrixGridState(),lens:'Create',hideEmpty:false}).bands[0].counts.values()][0].text).toMatch(/\?/);
   // A conditional operation is not a '?': Delete counts as a grant under a condition.
   expect(types('Delete',{}).length).toBeGreaterThan(0);
   expect([...transposeMatrix(index,{...matrixGridState(),lens:'Delete'}).bands[0].counts.values()][0].text).not.toMatch(/\?/);
@@ -120,6 +122,15 @@ it('separates actor-dependent HasRole from shared Everyone evidence',()=>{
   expect(index.summary('3','CeTIA').actions).toEqual(['Read']);
 });
 
+it('counts a role on a related object as a condition, never as a grant on all objects',async()=>{
+  const {evaluateMatrixExpression,coverageStatus,CONDITIONAL,EXCLUDED,conditionKinds}=await import('./matrix-evaluation');
+  const e={HasRole:{Reference:'new.parent',Roles:['auditor']}};
+  const held=evaluateMatrixExpression(e,{type:'CeTIA',action:'Create',roleIds:new Set(['auditor'])});
+  expect(held.truth).toBe(null);
+  expect(coverageStatus(held)).toBe(CONDITIONAL);
+  expect(conditionKinds(held)).toEqual({kinds:['related'],gaps:[]});
+  expect(coverageStatus(evaluateMatrixExpression(e,{type:'CeTIA',action:'Create',roleIds:new Set(['reader'])}))).toBe(EXCLUDED);
+});
 it('excludes contradictions in the same All without mixing alternative or collection constraints',()=>{
   const type=c('resource.type','Equal','Scorecard'), empty=c('resource.parent','Empty'), notEmpty=c('resource.parent','NotEmpty');
   const a=c('resource','Equal','Scorecard:a'), b=c('resource','Equal','Scorecard:b');

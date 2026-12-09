@@ -39,3 +39,14 @@ it('includes parent roles and Everyone, excludes disabled rules and gives Deny n
   expect(transposeMatrix(index,{...matrixGridState(),lens:'Create',unresolved:false}).rows.filter(r=>r.kind==='type')).toHaveLength(0);
   expect(index.cell(roles[1].rid,'CeTask').actions).toEqual(['Read','Update']);
 });
+it('tells what a role and its parent roles grant apart from the statements for every user (*)',()=>{
+  const roles=[{rid:'9000000000000000001',id:'parent',name:'Parent',parent:''},{rid:'9000000000000000002',id:'child',name:'Child',parent:'9000000000000000001'}];
+  const make=(rid,Subject,Action,Resource=c('resource.type','Equal','CeTask'))=>({rid,name:rid,enabled:true,content:{Statement:[{Subject,Action,Effect:'Allow',Resource}]}});
+  const index=createMatrixIndex({roles,policies:[make('1',['role:parent'],['Read']),make('2','*',['Update']),make('3',['role:child'],['Delete']),make('4','*',['Create'],{All:[]})]},{CeTask:[],Scorecard:[]},children);
+  expect(index.summary(roles[1].rid,'CeTask').actions).toEqual(['Create','Read','Update','Delete']);
+  expect(index.added(roles[1].rid,'CeTask').actions).toEqual(['Read','Delete']);
+  expect(index.added(roles[0].rid,'CeTask').actions).toEqual(['Read']);
+  // The statement on any type for every user (*) is left out of the any-type row too.
+  expect(index.summary(roles[1].rid,'*').actions).toEqual(['Create']);
+  expect(index.added(roles[1].rid,'*').actions).toEqual([]);
+});

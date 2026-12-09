@@ -21,7 +21,7 @@ it('uses the shared preference on restore and history navigation without hiding 
   expect(mode()).toBe('json'); // An older workspace cannot override the newer global preference.
   document.querySelector('[data-view=rules]').click();
   expect(mode()).toBe('rules');
-  expect(document.querySelector('.st.sel .res em').textContent).toBe('· Keep this metadata');
+  expect(document.querySelector('.st.sel .st-note').title).toBe('Keep this metadata');
   expect(localStorage.getItem('companion.access.editor')).toBe('rules');
   const firstRoute = structuredClone(window.history.state);
 

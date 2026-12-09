@@ -108,7 +108,7 @@ export function policyFolds(text, analysis) {
     let label='…';
     if(path.length===2 && path[0]==='Statement' && typeof path[1]==='number') {
       const nativeActions=pbacActions(value?.Action),actions=nativeActions.join(', '),types=typeContext(value?.Resource,[],nativeActions.length===1&&nativeActions[0]==='Create'?'new':'resource');
-      label=['Statement '+(path[1]+1),value?.Effect,actions,types.join(', ')].filter(Boolean).join(' · ');
+      label=['#'+(path[1]+1),value?.Effect,actions,types.join(', ')].filter(Boolean).join(' · ');
     } else if(Array.isArray(value)) label=value.length+' '+(['All','Any'].includes(path.at(-1))?'conditions':path.at(-1)==='Statement'?'statements':'values');
     else if(value?.Left) label=[value.Left,value.Comparison].filter(Boolean).join(' ');
     else if(value?.Reference) label=value.Reference;

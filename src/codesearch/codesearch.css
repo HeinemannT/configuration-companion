@@ -90,6 +90,7 @@ html, body { height: 100%; margin: 0; background: var(--bg); }
 
 /* ── summary ────────────────────────────────────────────────────── */
 .cs-sum { display: flex; align-items: center; gap: var(--space-3); min-height: 36px; padding: 0 var(--inset); color: var(--text-secondary); font-size: var(--ui-fs-sm); flex: none; white-space: nowrap; overflow: hidden; }
+.cs-sum[hidden] { display: none; }
 .cs-sum b { color: var(--text-primary); font-weight: 600; }
 
 /* ── results ────────────────────────────────────────────────────── */

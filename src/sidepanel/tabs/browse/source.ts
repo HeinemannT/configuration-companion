@@ -58,7 +58,7 @@ export class BrowseSource {
   private wantCache = '';
   private resolveGen = 0;
   /** Called with the requested rid and the page's answer when a locate answers. */
-  onLocated: ((rid: string, answer: LocateAnswer) => void) | null = null;
+  onLocated: ((rid: string, answer: LocateAnswer, req?: number) => void) | null = null;
 
   constructor(private readonly send: SendFn) {}
 
@@ -133,9 +133,9 @@ export class BrowseSource {
   }
 
   /** Ring the first shown of `rids` on the page; `tabs` (outermost first)
-   *  are opened first when it is not shown. */
-  locate(rids: string[], tabs: LocateTab[] = []): void {
-    if (rids.length) this.send({ type: 'LOCATE_ON_PAGE', rids, ...(tabs.length ? { tabs } : {}) });
+   *  are opened first when it is not shown. `req` comes back in the answer. */
+  locate(rids: string[], tabs: LocateTab[] = [], req?: number): void {
+    if (rids.length) this.send({ type: 'LOCATE_ON_PAGE', rids, ...(tabs.length ? { tabs } : {}), ...(req != null ? { req } : {}) });
   }
 
   reset(): void {
@@ -246,7 +246,7 @@ export class BrowseSource {
         this.history = msg.entries;
         return true;
       case 'LOCATE_RESULT':
-        this.onLocated?.(msg.rid, { found: msg.found, tab: msg.tab, switched: msg.switched, why: msg.why });
+        this.onLocated?.(msg.rid, { found: msg.found, tab: msg.tab, switched: msg.switched, why: msg.why }, msg.req);
         return false;
       default:
         return false;

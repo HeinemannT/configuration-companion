@@ -1,0 +1,153 @@
+/* Access matrix (matrix-view.js). Loaded after access-workspace.css and crud-notation.css.
+ * Types run down in bands, roles across. All mode: the shared C R U D notation in each cell;
+ * one operation: one short word. What every user (*) has too is drawn in the secondary text
+ * colour (never opacity), so a dark mark is what a role has beyond every user. */
+.mx { --mx-type: 300px; /* fits a type's name, its class ID and a band's "N of M types shown" */
+  --mx-role: 120px; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
+.matrix-workspace { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+
+/* toolbar */
+.mt { display: flex; align-items: center; gap: var(--space-2); row-gap: var(--space-1); padding: var(--space-2) var(--content-x); flex: none; flex-wrap: wrap; }
+.srch { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 var(--space-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-2); background: var(--bg); min-width: 140px; }
+.srch svg { width: 14px; height: 14px; color: var(--text-helper); }
+.srch input { padding: 0; min-width: 0; flex: 1 1 0; font-size: var(--ui-fs-sm); }
+.filter-chip { height: 24px; background: var(--brand-bg); color: var(--text-brand); }
+.chk { display: inline-flex; align-items: center; gap: 4px; font-size: var(--ui-fs-sm); color: var(--text-secondary); white-space: nowrap; }
+.mnote { margin: 0 var(--space-3) var(--space-1); font-size: var(--ui-fs-xs); color: var(--text-helper); }
+
+/* grid */
+.mwork { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--ctx-width); }
+.mscroll { position: relative; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--text-disabled) transparent; min-width: 0; min-height: 0; padding: 0; background: var(--bg); }
+.mh, .mb, .mr { display: grid; align-items: stretch; min-width: max-content; }
+.mh { position: sticky; top: 0; z-index: 2; min-height: 48px; background: var(--bg); box-shadow: 0 1px 0 var(--border-subtle); }
+.mbody { position: relative; min-width: max-content; }
+.mb, .mr { position: absolute; left: 0; right: 0; }
+.mc { padding: 0 var(--space-2); display: flex; align-items: center; min-width: 0; }
+/* The type column's text starts on the content edge (20 + the buttons' own 4 px = 24 px). */
+.mc.type { padding-left: calc(var(--content-x) - var(--space-1)); position: sticky; left: 0; z-index: 1; background: inherit; box-shadow: 1px 0 0 var(--border-subtle); }
+.mh .mc { min-height: 40px; background: var(--bg); }
+.mh .mc.type, .mr .mc.type { background: var(--bg); }
+.mh .mc.corner { font-size: var(--ui-fs-sm); color: var(--text-secondary); }
+.mc.role { padding: 0 4px; }
+.mc.role button { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; width: 100%; height: 36px; padding: 0 4px; line-height: 14px; text-align: left; min-width: 0; }
+.mc.role button:hover { background: var(--layer-hover); }
+.mc.role b { font-size: var(--ui-fs-sm); font-weight: 600; max-width: 100%; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 14px; overflow-wrap: anywhere; }
+
+/* band rows: the label stays inside the sticky type column and is cut with an ellipsis
+   (full text in the aria-label), never over the first role */
+.mb { height: 28px; margin-top: 6px; background: var(--tint); border-radius: var(--radius-2); }
+.mb .mc.type { overflow: hidden; background: var(--tint); border-radius: var(--radius-2) 0 0 var(--radius-2); }
+.band-toggle { display: inline-flex; align-items: center; gap: 4px; height: 24px; min-width: 0; max-width: 100%; padding: 0 4px; font-size: var(--ui-fs-sm); }
+.band-toggle b, .band-toggle .ct { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.band-toggle b { flex: 0 1 auto; font-weight: 600; }
+.band-toggle .ct { flex: 0 100000 auto; margin-left: 4px; font: 400 var(--ui-fs-sm) var(--font-ui); font-variant-numeric: tabular-nums; color: var(--text-helper); }
+.band-toggle .cv { flex: none; }
+.cv { width: 16px; height: 16px; display: grid; place-items: center; color: var(--text-helper); flex: none; }
+.cv svg { width: 12px; height: 12px; }
+.cv.cl svg { transform: rotate(-90deg); }
+.mc.cnt { font: 400 var(--ui-fs-sm) var(--font-ui); font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
+
+/* type rows: the header is a button (the roles pane); BMP's name, then the class ID */
+.mr { height: 28px; border-radius: var(--radius-2); }
+.mr:hover, .mr:hover .mc.type { background: var(--layer-hover); }
+.mr.rowsel, .mr.rowsel .mc.type { background: color-mix(in srgb, var(--brand-bg) 60%, var(--bg)); }
+.mr .nm { display: flex; align-items: baseline; justify-content: flex-start; gap: 6px; width: 100%; min-width: 0; height: 24px; padding: 0 4px; text-align: left; font-size: var(--ui-fs-sm); color: var(--text-primary); }
+.mr .nm:hover .tn { text-decoration: underline; }
+.mr .nm .tn { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 24px; }
+.mr .nm code { flex: 0 100000 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 400 var(--ui-fs-xs) var(--font-mono); color: var(--text-helper); }
+/* the row of statements that name no type: pinned, set apart from the type rows below it */
+.mr.any { border-bottom: 1px solid var(--border-subtle); border-radius: 0; }
+.mr.any .nm .tn { font-style: italic; color: var(--text-secondary); }
+.mc.hl { background: color-mix(in srgb, var(--brand) 6%, transparent); }
+.mb .mc.hl { background: color-mix(in srgb, var(--brand) 10%, transparent); }
+.mh .mc.hl { background: var(--brand-bg); }
+
+/* cells */
+.mc.cell { padding: 0 4px; }
+.mc.cell.on { box-shadow: inset 0 0 0 2px var(--brand); border-radius: var(--radius-2); background: var(--brand-bg); }
+.mx-cell { display: flex; align-items: center; width: 100%; height: 24px; padding: 0 2px; border-radius: var(--radius-1); }
+.mx-cell:hover { background: color-mix(in srgb, var(--brand) 8%, transparent); }
+.mx-cell .crud { pointer-events: none; }
+/* one operation: the same rule in words. "Granted" dark (more than every user (*)) or grey,
+   "All objects" a filled chip (no condition), as the C R U D slots are. */
+.lw { font: 600 var(--ui-fs-sm)/18px var(--font-ui); color: var(--text-primary); white-space: nowrap; }
+.lw.all { padding: 0 6px; border-radius: var(--radius-1); background: var(--text-secondary); color: var(--text-on-color); }
+.lw.secondary { font-weight: 500; color: var(--text-helper); }
+.lw.all.secondary { background: var(--layer-active); color: var(--text-secondary); }
+.lw.unknown { font-weight: 400; color: var(--text-placeholder); }
+
+/* hover card: one popover="hint" anchored to the hovered cell, count or statement */
+.mx-hint { position: fixed; position-anchor: --mx-hint; position-area: bottom span-right; position-try-fallbacks: flip-block, flip-inline;
+  inset: auto; margin: 4px 0; max-width: 320px; padding: 6px var(--space-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-2);
+  background: var(--bg); box-shadow: var(--shadow-3); color: var(--text-primary); font: 400 var(--ui-fs-sm)/18px var(--font-ui); white-space: pre-line; pointer-events: none; }
+
+/* side pane: why a cell, or the roles that can use a type. One inset (16 px) on both sides for
+   every line; sections per operation under a 1 px rule across the inner width; a section head
+   is one line (slot, name, short status); rows are whole buttons with a title line and a
+   quieter line under it. The open icon has a reserved column, so text never reflows on hover. */
+.mside { --pane-x: var(--space-4); min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: transparent transparent;
+  padding: 0 var(--pane-x) var(--space-3); border-left: 1px solid var(--border-subtle); background: var(--bg); container-type: inline-size; }
+.mside:is(:hover, :focus-within) { scrollbar-color: var(--border-strong) transparent; }
+.mside .ch { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-3) 0 var(--space-3); }
+.mside .ch .pn { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mside .pn b { font: 600 var(--ui-fs-heading)/20px var(--font-ui); color: var(--text-primary); white-space: normal; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mside .pn .pt { font: 400 var(--ui-fs-sm)/18px var(--font-ui); color: var(--text-secondary); overflow-wrap: anywhere; }
+.mside .pn .ids { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 400 var(--ui-fs-xs)/16px var(--font-mono); color: var(--text-helper); }
+.mside .pn .ids code { font: inherit; color: inherit; }
+.mside .pn .ids .sep { font-family: var(--font-ui); }
+.mside-close { flex: none; margin: -2px -4px 0 0; }
+.mside .wseg { display: flex; margin: 0 0 var(--space-2); }
+.mside .wseg button { flex: 1 1 0; justify-content: center; }
+.wlist { margin: 0; }
+.wy { border-top: 1px solid var(--border-subtle); }
+.wy:last-child { border-bottom: 1px solid var(--border-subtle); }
+.wh { display: flex; align-items: center; gap: var(--space-2); min-height: 36px; list-style: none; cursor: default; }
+details.wy > .wh { cursor: pointer; }
+.wh::-webkit-details-marker { display: none; }
+.wh .wh-slot { flex: none; display: inline-flex; }
+.wh b { flex: 0 1 auto; min-width: 0; font: 600 var(--ui-fs-sm)/18px var(--font-ui); color: var(--text-primary); }
+.wh .st2 { margin-left: auto; flex: none; white-space: nowrap; font: 400 var(--ui-fs-sm)/18px var(--font-ui); color: var(--text-secondary); }
+.wh .st2.quiet { color: var(--text-helper); }
+.wb { padding: 0 0 var(--space-2); }
+.wg + .wg { margin-top: var(--space-1); }
+.wgh { display: flex; align-items: center; gap: var(--space-2); min-height: 24px; font: 500 var(--ui-fs-xs)/16px var(--font-ui); color: var(--text-helper); list-style: none; }
+.wgh::-webkit-details-marker { display: none; }
+.wgh .wgl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wgh .n { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
+details.wg > .wgh { cursor: pointer; }
+details.wg > .wgh:hover { color: var(--text-secondary); }
+/* the disclosure mark sits after the count, at the right edge, so every label starts on the inset */
+details.wg > .wgh::after { content: ""; flex: none; width: 0; height: 0; margin: 0 0 0 4px; border-style: solid; border-width: 5px 4px 0 4px; border-color: currentColor transparent transparent transparent; transform: rotate(-90deg); transition: transform 80ms; }
+details.wg[open] > .wgh::after { transform: none; }
+.mside .wr { display: grid; grid-template-columns: minmax(0, 1fr) 16px; column-gap: var(--space-2); align-items: start; width: calc(100% + 2 * var(--space-2)); margin: 0 calc(-1 * var(--space-2));
+  padding: 6px var(--space-2); border-radius: var(--radius-2); text-align: left; white-space: normal; color: var(--text-primary); }
+.mside .wr:hover { background: var(--layer-hover); }
+.mside .wr:disabled { cursor: default; }
+.mside .wr:disabled .wr-t { color: var(--text-helper); }
+.mside .wr:focus-visible { outline-offset: -2px; }
+.wr-t { grid-column: 1; min-width: 0; font: 400 var(--ui-fs-sm)/18px var(--font-ui); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wr-t .num { color: var(--text-helper); white-space: nowrap; }
+.wr-s { grid-column: 1; min-width: 0; font: 400 var(--ui-fs-xs)/16px var(--font-ui); color: var(--text-secondary); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wr-i { grid-column: 2; grid-row: 1; display: grid; place-items: center; width: 16px; height: 18px; color: var(--text-helper); opacity: 0; }
+.wr-i svg { width: 14px; height: 14px; }
+.mside .wr:is(:hover, :focus-visible):not(:disabled) .wr-i { opacity: 1; }
+.mside > .qt { margin: var(--space-3) 0 0; }
+.mside .actrow { padding: var(--space-2) 0 0; }
+.mside select { height: 24px; font-size: var(--ui-fs-sm); }
+.mempty { margin: var(--space-4) var(--content-x); }
+/* A details pane with only its placeholder is closed; the legend says what selecting does. */
+.mside:not(:has(.ch)) { display: none; }
+.mwork:not(:has(.mside .ch)) { grid-template-columns: minmax(0, 1fr); }
+
+/* legend and foot */
+.legend { display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--content-x); min-height: 32px; flex: none; flex-wrap: wrap; font-size: var(--ui-fs-sm); color: var(--text-secondary); border-top: 1px solid var(--border-subtle); }
+.legend > span { display: inline-flex; align-items: center; gap: 4px; }
+.mfoot { color: var(--text-helper); }
+
+/* narrower widths: the details pane becomes a drawer (< 1240 px; CONTEXT_DRAWER_BELOW) */
+@media (max-width: 1239px) {
+  .mwork { position: relative; grid-template-columns: minmax(0, 1fr); }
+  .mside { position: absolute; right: 0; top: 0; bottom: 0; width: var(--ctx-width); z-index: 24; box-shadow: var(--shadow-3); }
+  .mside:not(:has(.ch)) { display: none; }
+}

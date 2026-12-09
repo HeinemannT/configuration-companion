@@ -50,7 +50,9 @@ it('authors descriptions, preserves existing notes, clears legacy labels, and un
     await confirm('  Reviewed description\nDetailed rationale  ');
     const expected = { ...original, Statement: [{ ...note, description: 'Reviewed description\nDetailed rationale' }] };
     expect(stored(index)).toEqual(expected);
-    expect($('.st.sel .res em').textContent).toBe('· Reviewed description');
+    // The summary row carries the note behind an icon, the whole note on hover.
+    expect($('.st.sel .st-note').title).toBe('Reviewed description\nDetailed rationale');
+    expect($('.st.sel .res').textContent).not.toContain('Reviewed description');
     if (index === 0) expect(stored(index).Statement[0]).not.toHaveProperty('_comment');
     await click('[data-view="json"]');
     await vi.waitFor(() => expect($('.cm-editor')).not.toBeNull(), { timeout: 10_000 });
@@ -60,14 +62,14 @@ it('authors descriptions, preserves existing notes, clears legacy labels, and un
     expect(colored).toContain('Reviewed description');
     await click('[data-view="rules"]');
     await edit(); await confirm('');
-    expect($('.st.sel .res em')).toBeNull(); // Clearing cannot resurrect _comment.
+    expect($('.st.sel .st-note')).toBeNull(); // Clearing cannot resurrect _comment.
     expect(stored(index).Statement[0]).toEqual({ ...note, description: '' });
     await click('[data-command="undo"]'); await workspace.flush(); expect(stored(index)).toEqual(expected);
     await click('[data-command="undo"]'); await workspace.flush(); expect(stored(index)).toEqual(original);
   }
 
   workspace.enter({ kind: 'policy', rid: '103' });
-  expect($('.st.sel .res em')).toBeNull();
+  expect($('.st.sel .st-note')).toBeNull();
   await edit();
   expect($('#rule-description')).toBeNull(); // Do not silently replace structured data with text.
   await click('#dialog button[type="submit"]');

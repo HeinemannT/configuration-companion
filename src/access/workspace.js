@@ -1,6 +1,6 @@
 import { PBAC_ACTIONS, pbacAction, pbacEffect, isPBACEffect, pbacGrouping, pbacActions, togglePBACAction, DENY_IGNORED } from './pbac-syntax';
 import { ruleDescription } from './pbac-annotations';
-import { PART, STATEMENTS_TAB, statementLabel, UNDECIDED_MEANING, UNSAVED_CHANGES, unsavedCount, DISCARD_UNSAVED, DISCARD_UNSAVED_QUESTION, UNSAVED_DISCARDED, KEEP_AS_UNSAVED, OPEN_UNSAVED, JSON_EDIT_IN_PROGRESS, UNSAVED_JSON_CHANGES, currentWords } from './access-terms';
+import { PART, STATEMENTS_TAB, statementLabel, statementRef, UNDECIDED, UNDECIDED_GLYPH, EVERY_USER, EVERY_USER_START, UNDECIDED_MEANING, UNSAVED_CHANGES, unsavedCount, DISCARD_UNSAVED, DISCARD_UNSAVED_QUESTION, UNSAVED_DISCARDED, KEEP_AS_UNSAVED, OPEN_UNSAVED, JSON_EDIT_IN_PROGRESS, UNSAVED_JSON_CHANGES, UNSAVED, currentWords } from './access-terms';
 import { createPBACCatalogue } from './pbac-catalogue.js';
 import { genericField, propertyChoices } from './pbac-fields.js';
 import { icon } from './icons';
@@ -10,6 +10,7 @@ import { traceRules, traceOutcome, traceRequestLabel } from './trace-summary';
 import { renderTestTiming } from './trace-timing';
 import { createMatrixIndex, collectMatrixReferences } from './matrix-model';
 import { matrixState, mountMatrix } from './matrix-view.js';
+import { loadMatrixTypeNames } from './matrix-type-names';
 import { createMatrixEvidenceLoader } from './matrix-evidence-loader.js';
 import { createPerformanceController } from './performance-controller.js';
 import { mountPerformance, performanceViewState } from './performance-view.js';
@@ -45,7 +46,10 @@ import { fieldNameOf } from './review-differences';
 import { policyChoices, withRoleStatement, NEW_POLICY } from './add-statement';
 import { isEveryoneRole, everyoneWhoHtml, EVERY_USER_HOLDS } from './everyone-role';
 import { conditionChipsHtml, resolveTyped, knownValues, suggestionRows } from './value-chips'; import { readPath, lacksPath, NO_PATH } from './dataset-json';
-import { roleStatements, roleGrantGroups, grantTotals, roleAccess, roleAncestry, viaLabel } from './role-lookup.js';
+import { roleStatements, roleGrantGroups, grantTotals, roleAncestry, viaLabel, groupShapes, rowShapes, roleGrantSentence } from './role-lookup.js';
+import { crudNotationHtml, crudSlots, CRUD_LEGEND } from './crud-notation';
+import { stateMark, statusSentence, testTabName, changedFields, STALE_TEST } from './draft-state';
+import { helpTip, dropStaleHelpTip } from '../lib/help-tip';
 import { roleBandCounts, nothingGranted, countWords } from './matrix-grid.js';
 import { createPickerSearch } from './picker-search';
 import { encodeWorkspaceState, decodeWorkspaceState, stateAfterApply } from './workspace-state.js';
@@ -67,6 +71,10 @@ export function mountWorkspace({
   const mountId = String(Date.now()) + Math.random();
   document.documentElement.dataset.accessWorkspace = mountId;
   const ownsPage = () => document.documentElement.dataset.accessWorkspace === mountId;
+  /** Value lists opened past their first six values, per record, statement and condition. */
+  const expandedValues = new Set();
+  const valuesKey = path => state.rid + ':' + state.statement + ':' + JSON.stringify(path);
+
   let applying = false,
     persistenceReady = false;
   // Assigned once api exists below; a failed type is remembered for the session.
@@ -419,7 +427,6 @@ export function mountWorkspace({
     const matrixOn = state.matrixShowing && !state.historyShowing && !state.reviewing;
     $('.matrix-launch')?.setAttribute('aria-pressed', String(matrixOn));
     $('[data-command="editor-surface"]')?.setAttribute('aria-pressed', String(!matrixOn));
-    $('#saved-scope').textContent = 'Saved policies on ' + environment.name + ', loaded ' + new Date(snapshot.loadedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     for (const cmd of ['undo', 'redo', 'explorer']) {
       $(`.icon-button[data-command="${cmd}"]`).innerHTML = icon(cmd);
     }
@@ -465,7 +472,7 @@ export function mountWorkspace({
 
   const collapsedSections = new Set();
 
-  let jsonEditor = null, displayedView = null, jsonOutlineVisible = false, testReturn = null, matrixView = null, matrixIndex = null, matrixBaseline = null, performanceView = null;
+  let jsonEditor = null, displayedView = null, jsonOutlineVisible = false, testReturn = null, matrixView = null, matrixIndex = null, matrixBaseline = null, performanceView = null, matrixTypeNames = null;
   const performance = createPerformanceController({api,getSnapshot:()=>({...snapshot,model:baseline}),getSeeds:performanceSeeds});
   window.addEventListener('pagehide',()=>performance.stop());
   const matrixEvidence = createMatrixEvidenceLoader({
@@ -587,7 +594,9 @@ export function mountWorkspace({
       void matrixEvidence.ensure(baseline,() => collectMatrixReferences(baseline));
       const evidence = matrixEvidence.read();
       if (matrixBaseline !== baseline) { matrixIndex = createMatrixIndex(baseline, snapshot.classes, snapshot.typeChildren, evidence.value); matrixBaseline = baseline; }
-      matrixView = mountMatrix($('#editor'), { index:matrixIndex, state:state.matrix, metadataStatus:evidence.status, pending:evidence.loading, canOpen:canOpenSavedRule,
+      // BMP's type names, from Atlas's stored model of this server (read once; none: IDs alone).
+      if (!matrixTypeNames) { matrixTypeNames = {}; void loadMatrixTypeNames(snapshot.environment).then(names => { matrixTypeNames = names; if (Object.keys(names).length && state.matrixShowing) { captureView(); render(); } }); }
+      matrixView = mountMatrix($('#editor'), { index:matrixIndex, state:state.matrix, metadataStatus:evidence.status, pending:evidence.loading, canOpen:canOpenSavedRule, typeNames:matrixTypeNames,
         retryEvidence:evidence.canRetry ? () => { void matrixEvidence.retry(); } : null,
         moreEvidence:!evidence.loading && evidence.remaining ? () => { void matrixEvidence.more(); } : null,
         hasDraftChanges:!!differences().length || !!draftPolicies().length || !!unfinishedIdEdits(model, state.idDraft).length,
@@ -625,6 +634,7 @@ export function mountWorkspace({
   function renderRole() {
     const r = current(), groups = roleGrantGroups(model, r.rid);
     $('#editor').innerHTML = recordHead(r) + roleSummaryLine(r, groups) + whoSection(r) + grantsSection(r, groups) + rolePendingBar(r);
+    mountHelpTips($('#editor'));
     syncGrantTabStop();
   }
 
@@ -641,67 +651,75 @@ export function mountWorkspace({
   }
 
   // ── role page: What it grants ─────────────────────────────────────────────
-  // One table under one header (Policy, #, C R U D, Applies to, ID). Each origin
-  // is a group row whose C R U D cells roll up "any of" its counted rows, so a
-  // collapsed group still reads. Rows are statements. One row is the tab stop
-  // (the first group row, later the last focused row); Enter opens a row's
+  // One table under one header (Policy, #, C R U D, On, Policy ID). Each origin is a
+  // group row whose C R U D (crud-notation) shows what any one of its counted rows
+  // grants, so a collapsed group still reads. Rows are statements. One row is the tab
+  // stop (the first group row, later the last focused row); Enter opens a row's
   // details, the registry's open key opens its policy (or the parent role).
   const GRANT_LIMIT = 8;
-  const OP_LETTER = { Create: 'C', Read: 'R', Update: 'U', Delete: 'D' };
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
   /** Listed rows that grant nothing, said the same way in the header and the group labels. */
   const grantsNothing = n => n ? ` · +${n} that ${n === 1 ? 'grants' : 'grant'} nothing` : '';
   const BLOCK_WORDS = { Disabled: 'Disabled', Invalid: 'Invalid', Deny: 'Deny', 'Not Allow': 'Not Allow', Condition: 'Checks the role' };
+  const GROUP_NOTE = 'A group row shows what any one of its statements grants.';
+  /** Words after each C R U D slot's label: where a read-only group's grant comes from. */
+  const grantOrigin = g => g.origin === 'parent' ? 'inherited from ' + g.from.name : g.origin === 'everyone' ? 'from ' + EVERY_USER : '';
 
-  /** C R U D cells. "grant": a filled letter where granted, a dash with "Not granted"
-   *  for screen readers where not. "named": the operations a statement names but
-   *  does not grant to this role (condition check, Deny, disabled or invalid policy),
-   *  as muted outlined letters. */
-  function crudCells(ops, mode = 'grant') {
-    return A.map(a => !ops.includes(a) ?
-      `<span class="gt-op off" title="${a}: Not granted"><i aria-hidden="true">&ndash;</i><span class="sr-only">${a}: Not granted</span></span>` :
-      mode === 'grant' ? `<span class="gt-op on" title="${a}"><b aria-hidden="true">${OP_LETTER[a]}</b><span class="sr-only">${a}</span></span>` :
-        `<span class="gt-op named" title="${a}: named, not granted to this role"><b aria-hidden="true">${OP_LETTER[a]}</b><span class="sr-only">${a}: named, not granted to this role</span></span>`).join('');
+  /** "?" placeholders in rendered HTML become help-tip buttons (lib/help-tip.ts). */
+  function mountHelpTips(root) {
+    dropStaleHelpTip(document);
+    for (const holder of root.querySelectorAll('[data-help-tip]')) holder.replaceWith(helpTip(holder.dataset.helpTip, holder.dataset.helpAbout ?? '', document));
+  }
+
+  /** Open unless the reader is unlikely to need it first: every user (*) and condition checks
+   *  start closed, and so does a higher ancestor's group with more than three rows. */
+  function grantGroupOpenByDefault(g, parentIndex) {
+    if (g.origin === 'everyone' || g.origin === 'condition') return false;
+    return !(g.origin === 'parent' && parentIndex > 0 && g.rows.length > 3);
   }
 
   function grantGroupRow(g, open) {
     const title = g.origin === 'parent' ? `Inherited from <button type="button" class="link-button" data-command="open-role" data-rid="${g.from.rid}" tabindex="-1" title="${esc(g.from.name)}">${esc(g.from.name)}</button>` :
-      g.origin === 'everyone' ? 'Granted to everyone <span class="gt-star">(*)</span>' : esc(g.title);
+      g.origin === 'everyone' ? 'Granted to every user <span class="gt-star">(*)</span>' : esc(g.title);
     const note = g.readOnly ? 'Read-only' : g.origin === 'condition' ? 'Grants nothing to this role' : '';
-    const label = g.origin === 'condition' ? 'Grants nothing to this role.' : g.rollup.length ?
-      'Any of these statements grants: ' + g.rollup.join(', ') + '.' + (g.rollup.length < A.length ? ' Not granted by any: ' + A.filter(a => !g.rollup.includes(a)).join(', ') + '.' : '') :
-      'None of these statements grants anything to this role.';
-    return `<div class="gt-row gt-group" role="row" aria-level="1" aria-expanded="${open}" tabindex="-1" data-grant-group="${esc(g.key)}" data-origin="${g.origin}" aria-describedby="${g.origin === 'parent' ? 'grant-keys-role' : 'grant-keys-group'}"><span class="gt-c-chev" role="gridcell">${icon('down')}</span><span class="gt-c-name" role="gridcell"><span class="gt-title">${title}</span></span><span class="gt-c-num gt-any" role="gridcell">${g.origin === 'condition' ? '' : 'any of'}</span><span class="gt-c-ops" role="gridcell" title="${esc(label)}"><span class="sr-only">${esc(label)}</span>${g.origin === 'condition' ? '' : `<span class="gt-cells" aria-hidden="true">${crudCells(g.rollup)}</span>`}</span><span class="gt-c-app" role="gridcell"><span class="n">${g.origin === 'condition' ? plural(g.statements, 'statement', 'statements') + ' in ' + plural(g.policies, 'policy', 'policies') : plural(g.totals.statements, 'statement', 'statements') + ' in ' + plural(g.totals.policies, 'policy', 'policies') + grantsNothing(g.totals.other)}</span>${note ? ' · ' + esc(note) : ''}</span><span class="gt-c-id" role="gridcell"></span><span class="gt-c-act" role="gridcell"></span></div>`;
+    const ops = g.origin === 'condition' ? '' : crudNotationHtml(groupShapes(g.rows), { secondary: g.readOnly, origin: grantOrigin(g) });
+    return `<div class="gt-row gt-group" role="row" aria-level="1" aria-expanded="${open}" tabindex="-1" data-grant-group="${esc(g.key)}" data-origin="${g.origin}" data-grant-origin="${g.origin}"${g.from?.rid && g.origin === 'parent' ? ` data-via-role-id="${esc(g.from.id)}" data-via-role-rid="${esc(g.from.rid)}"` : ''} aria-describedby="${g.origin === 'parent' ? 'grant-keys-role' : 'grant-keys-group'}"><span class="gt-c-chev" role="none" aria-hidden="true">${icon('down')}</span><span class="gt-c-name" role="gridcell"><span class="gt-title">${title}</span></span><span class="gt-c-num" role="gridcell"></span><span class="gt-c-ops" role="gridcell" title="${esc(g.origin === 'condition' ? 'Grants nothing to this role.' : GROUP_NOTE)}">${ops}</span><span class="gt-c-app" role="gridcell"><span class="n">${g.origin === 'condition' ? plural(g.statements, 'statement', 'statements') + ' in ' + plural(g.policies, 'policy', 'policies') : plural(g.totals.statements, 'statement', 'statements') + ' in ' + plural(g.totals.policies, 'policy', 'policies') + grantsNothing(g.totals.other)}</span>${note ? ' · ' + esc(note) : ''}</span><span class="gt-c-id" role="gridcell"></span><span class="gt-c-act" role="gridcell"></span></div>`;
   }
 
   function grantRow(g, e, shown, over) {
     const key = e.policy.rid + ':' + e.index, open = state.grantOpen.has(key), sum = statementSummary(e.statement, model.roles);
     const dirty = changedStatements(e.policy).has(e.index), block = e.block;
     const attrs = `data-grant-of="${esc(g.key)}" ${over ? 'data-over="true"' : ''}`;
-    const name = 'statement ' + (e.index + 1) + ' in ' + e.policy.name;
+    const name = statementRef(e.policy.name, e.index);
     const why = block === 'Deny' ? DENY_IGNORED : block === 'Disabled' ? 'The policy is disabled: its statements take no part in access decisions.' :
       block === 'Invalid' ? 'The policy is not valid on the server: its statements take no part in access decisions.' :
       block === 'Not Allow' ? 'Only Allow grants access.' : block === 'Condition' ? 'This statement grants to other subjects; it only checks this role in a condition.' : '';
+    const noted = why && block !== 'Condition';
     const tags = (block && block !== 'Condition' ? `<span class="gt-tag ${block === 'Deny' ? 'deny' : ''}">${esc(BLOCK_WORDS[block])}</span>` : '') + (dirty ? '<span class="gt-unsaved"><i aria-hidden="true"></i>unsaved</span>' : '');
-    return `<div class="gt-row gt-st ${block ? 'blocked' : ''} ${block === 'Deny' ? 'ignored' : ''} ${block === 'Disabled' || block === 'Invalid' ? 'inactive' : ''} ${dirty ? 'dirty' : ''}" role="row" aria-level="2" aria-expanded="${open}" tabindex="-1" data-grant-row="${esc(key)}" ${attrs} aria-describedby="grant-keys" ${shown ? '' : 'hidden'}><span class="gt-c-chev" role="gridcell">${icon('down')}</span><span class="gt-c-name" role="gridcell">${icon('policy')}<span class="gt-name">${esc(e.policy.name)}</span>${tags}</span><span class="gt-c-num" role="gridcell">#${e.index + 1}</span><span class="gt-c-ops" role="gridcell">${crudCells(e.ops, block ? 'named' : 'grant')}</span><span class="gt-c-app" role="gridcell"><span class="gt-app">${esc(sum.resource.text)}</span></span><span class="gt-c-id" role="gridcell"><code>${esc(e.policy.id)}</code></span><span class="gt-c-act" role="gridcell"><button type="button" class="icon-button" data-command="open-statement" data-rid="${e.policy.rid}" data-index="${e.index}" tabindex="-1" title="Open ${esc(name)}" aria-label="Open ${esc(name)}">${icon('open')}</button></span></div>` +
-      (why && block !== 'Condition' ? `<div class="gt-note" role="row" aria-level="3" ${attrs} ${shown ? '' : 'hidden'}><span role="gridcell" aria-colspan="6">${icon('help')}<span>${esc(why)}</span></span></div>` : '') +
-      `<div class="gt-detail" role="row" aria-level="3" data-grant-detail="${esc(key)}" ${attrs} ${shown && open ? '' : 'hidden'}><div role="gridcell" aria-colspan="6"><dl><dt>Policy</dt><dd>${esc(e.policy.name)}</dd><dt>Reads as</dt><dd>${esc(statementSentence(e.statement, model.roles))}${why ? ' ' + esc(why) : ''}</dd><dt>Statement</dt><dd>#${e.index + 1} of this policy · ${esc(viaLabel(e))}</dd><dt>IDs</dt><dd><code>${esc(e.policy.id)}</code> · RID <code>${esc(e.policy.rid)}</code></dd><dt>Folder</dt><dd>${esc(folderPath(e.policy.parent) || 'No folder')}</dd></dl><div class="gt-acts"><button type="button" class="ui-btn sm" data-command="open-statement" data-rid="${e.policy.rid}" data-index="${e.index}">${icon('open')}Open statement</button><button type="button" class="ui-tbtn" data-command="open-policy" data-rid="${e.policy.rid}">Open policy</button></div></div></div>`;
+    const data = `data-grant-origin="${g.origin}" data-policy-rid="${esc(e.policy.rid)}" data-policy-id="${esc(e.policy.id)}" data-statement-index="${e.index}"`;
+    return `<div class="gt-row gt-st ${block ? 'blocked' : ''} ${block === 'Deny' ? 'ignored' : ''} ${block === 'Disabled' || block === 'Invalid' ? 'inactive' : ''} ${dirty ? 'dirty' : ''}" role="row" aria-level="2" aria-expanded="${open}" tabindex="-1" data-grant-row="${esc(key)}" ${data} ${attrs} aria-describedby="grant-keys" ${shown ? '' : 'hidden'}><span class="gt-c-chev" role="none" aria-hidden="true">${icon('down')}</span><span class="gt-c-name" role="gridcell">${icon('policy')}<span class="gt-name" title="${esc(e.policy.name)}">${esc(e.policy.name)}</span>${tags}</span><span class="gt-c-num" role="gridcell">#${e.index + 1}</span><span class="gt-c-ops" role="gridcell">${crudNotationHtml(rowShapes(e), { secondary: g.readOnly, origin: grantOrigin(g) })}</span><span class="gt-c-app" role="gridcell"><span class="gt-app">${esc(sum.resource.text)}</span></span><span class="gt-c-id" role="gridcell"><code>${esc(e.policy.id)}</code></span><span class="gt-c-act" role="gridcell"><button type="button" class="icon-button" data-command="open-statement" data-rid="${e.policy.rid}" data-index="${e.index}" tabindex="-1" title="Open ${esc(name)}" aria-label="Open ${esc(name)}">${icon('open')}</button></span></div>` +
+      (noted ? `<div class="gt-note" role="row" aria-level="3" ${attrs} ${shown ? '' : 'hidden'}><span role="gridcell" aria-colspan="6">${icon('help')}<span>${esc(why)}</span></span></div>` : '') +
+      // The row already shows the policy, its position and its operations: the detail adds only what it does not.
+      `<div class="gt-detail" role="row" aria-level="3" data-grant-detail="${esc(key)}" ${attrs} ${shown && open ? '' : 'hidden'}><div role="gridcell" aria-colspan="6"><dl><dt>Reads as</dt><dd>${draftPrefix(e.policy.rid)}${esc(statementSentence(e.statement, model.roles))}${why && !noted ? ' ' + esc(why) : ''}</dd><dt>IDs</dt><dd><code>${esc(e.policy.id)}</code> · RID <code>${esc(e.policy.rid)}</code></dd><dt>Folder</dt><dd>${esc(folderPath(e.policy.parent) || 'No folder')}</dd></dl><div class="gt-acts"><button type="button" class="ui-btn sm" data-command="open-statement" data-rid="${e.policy.rid}" data-index="${e.index}">${icon('open')}Open statement</button><button type="button" class="ui-tbtn" data-command="open-policy" data-rid="${e.policy.rid}">Open policy</button></div></div></div>`;
   }
 
   function grantsSection(role, groups) {
-    state.grantClosed ??= new Set(); state.grantAll ??= new Set(); state.grantOpen ??= new Set();
+    state.grantGroupOpen ??= new Map(); state.grantAll ??= new Set(); state.grantOpen ??= new Set();
     const t = grantTotals(groups);
     const count = `${plural(t.statements, 'statement', 'statements')} in ${plural(t.policies, 'policy', 'policies')} ${t.statements === 1 ? 'grants' : 'grant'} to this role${grantsNothing(t.other)}`;
-    const head = `<div class="rp-sh"><h2 id="role-what-h">What it grants</h2><span class="rp-cnt">${count}</span><span class="spacer"></span><button type="button" class="ui-tbtn" data-command="find-role-policies" title="Show the policies that name this role in the lists">${icon('search')}Find in lists</button><button type="button" class="ui-btn sm" data-command="add-statement-for-role" aria-haspopup="dialog">${icon('plus')}Add statement</button></div>`;
-    if (!groups.length) return `<section class="rp-sec" data-role-section="what" tabindex="-1" aria-labelledby="role-what-h">${head}<p class="rp-empty">No policy names this role, none come from its parent roles, and none apply to everyone.</p></section>`;
     const open = shortcutLabel('accessGrant.open');
+    const legend = CRUD_LEGEND + ' ' + GROUP_NOTE + (groups.some(g => g.readOnly) ? ` Read-only rows come from a parent role or apply to ${EVERY_USER}; change them in that role or policy (${open} on a row opens it).` : '');
+    const head = `<div class="rp-sh"><h2 id="role-what-h">What it grants</h2><span class="rp-cnt">${count}</span>${groups.length ? `<span data-help-tip="${esc(legend)}" data-help-about="the grants table"></span>` : ''}<span class="spacer"></span><button type="button" class="ui-tbtn" data-command="find-role-policies" title="Show the policies that name this role in the lists">${icon('search')}Find in lists</button><button type="button" class="ui-btn sm" data-command="add-statement-for-role" aria-haspopup="dialog">${icon('plus')}Add statement</button></div>`;
+    if (!groups.length) return `<section class="rp-sec" data-role-section="what" tabindex="-1" aria-labelledby="role-what-h">${head}<p class="rp-empty">No policy names this role, none come from its parent roles, and none apply to ${EVERY_USER}.</p></section>`;
+    let parents = 0;
     const body = groups.map(g => {
-      const gk = role.rid + '|' + g.key, shown = !state.grantClosed.has(gk), limit = state.grantAll.has(gk) ? Infinity : GRANT_LIMIT;
+      const gk = role.rid + '|' + g.key, byDefault = grantGroupOpenByDefault(g, g.origin === 'parent' ? parents++ : 0);
+      const shown = state.grantGroupOpen.get(gk) ?? byDefault, limit = state.grantAll.has(gk) ? Infinity : GRANT_LIMIT;
       return grantGroupRow(g, shown) + g.rows.map((e, i) => grantRow(g, e, shown && i < limit, i >= limit)).join('') +
         (g.rows.length > limit ? `<div class="gt-more" role="row" aria-level="2" data-grant-of="${esc(g.key)}" ${shown ? '' : 'hidden'}><span role="gridcell" aria-colspan="6"><button type="button" class="ui-tbtn" data-command="grant-more" data-grant-key="${esc(g.key)}">${icon('down')}Show ${g.rows.length - limit} more</button></span></div>` : '');
     }).join('');
-    const readOnly = groups.some(g => g.readOnly);
-    return `<section class="rp-sec" data-role-section="what" tabindex="-1" aria-labelledby="role-what-h">${head}<p class="rp-legend">&ndash; Not granted. A group row shows what any one of its statements grants.</p><p class="sr-only" id="grant-keys">Enter opens the details. ${esc(open)} opens the policy.</p><p class="sr-only" id="grant-keys-group">Enter opens or closes the group.</p><p class="sr-only" id="grant-keys-role">Enter opens or closes the group. ${esc(open)} opens the parent role.</p><div class="gt" role="treegrid" aria-labelledby="role-what-h"><div class="gt-row gt-head" role="row"><span class="gt-c-chev" role="columnheader"><span class="sr-only">Open</span></span><span class="gt-c-name" role="columnheader">Policy</span><span class="gt-c-num" role="columnheader">#</span><span class="gt-c-ops" role="columnheader"><span class="gt-can">${PART.can}</span><span class="gt-cells"><abbr title="Create" aria-label="Create">C</abbr><abbr title="Read" aria-label="Read">R</abbr><abbr title="Update" aria-label="Update">U</abbr><abbr title="Delete" aria-label="Delete">D</abbr></span></span><span class="gt-c-app" role="columnheader">${PART.on}</span><span class="gt-c-id" role="columnheader">Policy ID</span><span class="gt-c-act" role="columnheader"><span class="sr-only">Actions</span></span></div>${body}</div>${readOnly ? `<p class="rp-legend">Read-only rows come from a parent role or apply to every user; change them in that role or policy (${esc(open)} on a row opens it).</p>` : ''}</section>`;
+    // Key hints are referenced by aria-describedby; hidden, they stay out of the page's text.
+    return `<section class="rp-sec" data-role-section="what" tabindex="-1" aria-labelledby="role-what-h">${head}<p hidden id="grant-keys">Enter opens the details. ${esc(open)} opens the policy.</p><p hidden id="grant-keys-group">Enter opens or closes the group.</p><p hidden id="grant-keys-role">Enter opens or closes the group. ${esc(open)} opens the parent role.</p><div class="gt" role="treegrid" aria-label="${esc('Statements that grant to ' + role.name)}"><div class="gt-row gt-head" role="row"><span class="gt-c-chev" role="none" aria-hidden="true"></span><span class="gt-c-name" role="columnheader">Policy</span><span class="gt-c-num" role="columnheader">#</span><span class="gt-c-ops" role="columnheader"><span class="gt-can">${PART.can}</span><span class="gt-cells"><abbr title="Create">C</abbr> <abbr title="Read">R</abbr> <abbr title="Update">U</abbr> <abbr title="Delete">D</abbr></span></span><span class="gt-c-app" role="columnheader">${PART.on}</span><span class="gt-c-id" role="columnheader">Policy ID</span><span class="gt-c-act" role="columnheader" aria-label="Open"></span></div>${body}</div></section>`;
   }
 
   /** The grants table has exactly one tab stop: the last focused row while it
@@ -729,8 +747,7 @@ export function mountWorkspace({
   function toggleGrant(row, open = row.getAttribute('aria-expanded') !== 'true') {
     row.setAttribute('aria-expanded', String(open));
     if (row.dataset.grantGroup) {
-      const k = state.rid + '|' + row.dataset.grantGroup;
-      if (open) state.grantClosed.delete(k); else state.grantClosed.add(k);
+      state.grantGroupOpen.set(state.rid + '|' + row.dataset.grantGroup, open);
       syncGrantGroup(row);
     } else {
       const key = row.dataset.grantRow;
@@ -908,12 +925,13 @@ export function mountWorkspace({
     if (state.kind !== 'policy') return '';
     const q = state.check, seed = defaultTest();
     return q.mode === seed.mode && q.subject === seed.subject && q.action === seed.action ?
-      'Inputs from statement ' + (state.statement + 1) : 'Statement ' + (state.statement + 1) + ' · custom inputs';
+      'Inputs from ' + statementLabel(state.statement) : statementLabel(state.statement) + ' · custom inputs';
   }
 
   function renderDock() {
     const el = $('#dock');
     if (!el) return;
+    syncTestTabLabels();
     const active = el.contains(document.activeElement) ? document.activeElement : null,
       focus = active ? pickerAnchorKey(active) : null,
       selection = active?.matches('input,textarea') && active.type !== 'number' ? [active.selectionStart, active.selectionEnd] : null,
@@ -1002,7 +1020,7 @@ export function mountWorkspace({
     const summary = selected ? `<div class="selected-rule-result"><span>Selected saved statement</span><button type="button" class="quiet-button" data-command="reveal-test-trace" data-trace-target="${selected.path ?? ''}">${esc(selected.label)}</button>${selected.failures.slice(0,4).map(f => `<button type="button" class="test-failure-link" data-command="focus-test-failure" data-field="${esc(f.field ?? '')}" data-trace-target="${esc(f.path)}">${esc(f.label)}${f.field && r.request?.action === 'CREATE' ? ' · edit input' : ' · show trace'}</button>`).join('')}</div>` : '';
     const granting = t ? traceRules(t).filter(rule => rule.node.result === true && !rule.node.timedOut).length : 0;
     const caveat = !r.stale && outcome.tone === 'allowed' ? `<p class="answer-note">Granted by ${granting || 'a'} ${granting === 1 ? 'statement' : 'statements'} in the saved policies. A grant here is the policy decision. It does not prove that the page or the write works for the user: check that with the user too.</p>` : !r.stale && outcome.tone === 'denied' ? '<p class="answer-note">No saved statement grants this request. Access is grant-only: without a grant there is no access.</p>' : '';
-    return `<div class="result-line answer" role="status" data-outcome="${r.stale?'unknown':outcome.tone}">${icon(r.stale?'history':outcome.glyph)}<strong>${r.stale?'Previous result: ':''}${esc(outcome.label)}</strong><span>${esc(t?traceRequestLabel(t):'')}</span>${r.stale?'<span class="result-stale">Changed since test \u00b7 run again</span>':''}${renderTestTiming(t?.durationMs,r.requestMs)}</div>${caveat}${summary}${t?renderEngineTrace(t,canOpenSavedRule,r.engineState??={}):''}<div class="test-diagnostics">${t?'<details class="test-full-trace"><summary>'+icon('down')+icon('list')+'Raw trace tree</summary><div class="test-diagnostic-body">'+renderTrace(t, canOpenSavedRule)+'</div></details>':''}<details><summary>${icon('down')}${icon('json')}Request JSON</summary><div class="test-diagnostic-body"><pre>${esc(JSON.stringify(r.request,null,2))}</pre></div></details></div>`;
+    return `<div class="result-line answer" role="status" data-outcome="${r.stale?'unknown':outcome.tone}">${icon(r.stale?'history':outcome.glyph)}<strong>${r.stale?'Previous result: ':''}${esc(outcome.label)}</strong><span>${esc(t?traceRequestLabel(t):'')}</span>${renderTestTiming(t?.durationMs,r.requestMs)}</div>${r.stale?`<p class="result-stale" role="note">${icon('warning')}<span>${STALE_TEST}</span></p>`:''}${caveat}${summary}${t?renderEngineTrace(t,canOpenSavedRule,r.engineState??={}):''}<div class="test-diagnostics">${t?'<details class="test-full-trace"><summary>'+icon('down')+icon('list')+'Raw trace tree</summary><div class="test-diagnostic-body">'+renderTrace(t, canOpenSavedRule)+'</div></details>':''}<details><summary>${icon('down')}${icon('json')}Request JSON</summary><div class="test-diagnostic-body"><pre>${esc(JSON.stringify(r.request,null,2))}</pre></div></details></div>`;
   }
 
   const scopeRoleName = d => { const owner = scopeOwner(d.kind === 'Delete' ? baseline : model, d.r.rid) ?? scopeOwner(baseline, d.r.rid); return (model.roles.find(r => r.rid === owner) ?? baseline.roles.find(r => r.rid === owner))?.name ?? 'unknown'; };
@@ -1044,7 +1062,7 @@ export function mountWorkspace({
   }
 
   function reviewValue(value) {
-    if (value === undefined || value === null || value === '') return '—';
+    if (value === undefined || value === null || value === '') return '–';
     if (Array.isArray(value) && value.every(v => typeof v !== 'object')) return value.join(', ') || 'None';
     if (typeof value === 'object') return JSON.stringify(value, null, 2);
     if (typeof value === 'boolean') return value ? 'Yes' : 'No';
@@ -1422,6 +1440,15 @@ export function mountWorkspace({
 
   async function command(cmd, el) {
     if (lacksPath(cmd, el)) { status(NO_PATH); return; }
+    // A value list that is being worked on stays open (no "+N more" while editing it).
+    if (['values-more', 'value-remove', 'value-suggest', 'schema-value'].includes(cmd) && readPath(el.dataset?.path)) expandedValues.add(valuesKey(readPath(el.dataset.path)));
+    if (cmd === 'values-more') { renderEditor(); return; }
+    if (cmd === 'edit-user-token') {
+      // The token chip gives way to the text field it stands for; the stored value is unchanged.
+      const field = el.parentElement?.querySelector('.condition-value');
+      if (field) { el.hidden = true; field.hidden = false; field.focus(); field.select?.(); }
+      return;
+    }
     if (cmd === 'matrix') { showMatrix(); return; }
     if (cmd === 'performance') { showPerformance(); return; }
     if (cmd === 'close-performance') { performance.stop();state.performanceOpen=false;if(state.performanceShowing){state.performanceShowing=false;state.empty=true;}render();return; }
@@ -1444,6 +1471,34 @@ export function mountWorkspace({
       popup(el, `<button type="button" role="menuitemcheckbox" data-command="performance" aria-checked="${performanceOn}">${icon('performance')}<span class="button-label">Performance</span></button>` +
         `<button type="button" role="menuitem" data-command="help">${icon('help')}<span class="button-label">${esc(withShortcut('Keyboard shortcuts and help', 'sheet.open'))}</span></button>`);
       $('#menu').setAttribute('aria-label', 'More');
+      return;
+    }
+    if (cmd === 'tabs-list') {
+      // Every open tab in one list, so a tab scrolled out of the strip is one click away.
+      const tabs = $$('#tabs [role="tab"]'), active = tabs.find(t => t.getAttribute('aria-selected') === 'true');
+      popup(el, tabs.map(t => `<button type="button" role="menuitemradio" aria-checked="${t === active}" data-command="tabs-list-open" data-tab-key="${esc(t.dataset.tabKey)}" title="${esc(t.title || t.textContent)}">${t.querySelector('svg')?.outerHTML ?? ''}<span class="button-label">${esc(t.querySelector('span')?.textContent ?? '')}${t.querySelector('.changed') ? ' (' + UNSAVED.toLowerCase() + ')' : ''}</span></button>`).join('') +
+        (tabs.length > 1 && active && active.dataset.tabKey !== 'review' ? '<hr>' + `<button type="button" role="menuitem" data-command="tabs-close-others">${icon('close')}<span class="button-label">Close others</span></button>` : ''));
+      $('#menu').setAttribute('aria-label', 'Open tabs');
+      return;
+    }
+    if (cmd === 'tabs-list-open') {
+      $('#menu').hidden = true;
+      $$('#tabs [role="tab"]').find(t => t.dataset.tabKey === el.dataset.tabKey)?.click();
+      return;
+    }
+    if (cmd === 'tabs-close-others') {
+      $('#menu').hidden = true;
+      if (applying) return;
+      const active = $('#tabs [role="tab"][aria-selected="true"]')?.dataset.tabKey ?? '';
+      // Record tabs close as their own Close does (unsaved changes stay in Review); the
+      // matrix, performance and test tabs through their own close commands.
+      state.tabs = state.tabs.filter(t => t.kind + ':' + t.rid === active);
+      for (const [key, close] of [['performance', 'close-performance'], ['matrix', 'close-matrix'], ['test', 'close-object-test'], ['matrix-test', 'close-matrix-test']]) {
+        const button = $(`#tabs [data-command="${close}"]`);
+        if (key !== active && button) await command(close, button);
+      }
+      render();
+      status('Closed the other tabs');
       return;
     }
     if (applying) return;
@@ -1472,7 +1527,9 @@ export function mountWorkspace({
     if (cmd === 'explorer') {
       document.body.classList.toggle('no-explorer');
     }
-    if (cmd === 'details') $('#business-id')?.focus();
+    if (cmd === 'details') editId();
+    if (cmd === 'edit-name') editName();
+    if (cmd === 'edit-id') editId();
     if (cmd === 'add-assignment') await addAssignment();
     if (cmd === 'add-path') addPath(el.dataset.parent);
     if (cmd === 'delete-scope') deleteScope(el.dataset.rid);
@@ -1880,6 +1937,8 @@ export function mountWorkspace({
       }
       if (el.dataset.record) {
         current().name = el.value;
+        const title = $('#editor .record-title-text');
+        if (title) title.textContent = el.value;
       }
       if (el.dataset.statement) statement().Subject = el.value.split(',').map(v => v.trim()).filter(Boolean);
       if (el.dataset.scope) {
@@ -2418,6 +2477,8 @@ export function mountWorkspace({
           `<div>${icon('valid')}<span>Valid JSON · policy structure checked</span><span class="spacer"></span><span>Suggestions as you type · Tab accepts · Ctrl+F find</span></div>`;
         const keep = $('[data-command="apply-json"]');
         if (keep) keep.disabled = !result.valid || !state.raw.has(rid);
+        // A quiet secondary button until the text differs from the draft, then the primary action.
+        keep?.classList.toggle('primary', state.raw.has(rid));
       }, jsonBookmarks.get(rid), {
         catalogue: jsonCatalogue,
         outlineParent: $('#policy-json-outline'),
@@ -2532,7 +2593,7 @@ export function mountWorkspace({
         title: 'Policy subject',
         selected: r?.rid ?? '',
         allowNone: true,
-        noneLabel: 'Everyone',
+        noneLabel: EVERY_USER_START,
         select: rid => commit(() => statement().Subject = rid ? ['role:' + roleByRid(rid).id] : '*', 'Policy subject updated')
       });
       return true;
@@ -2690,8 +2751,7 @@ export function mountWorkspace({
       }
       openRecord(kind, rid);
       if (cmd === 'context-edit-id') {
-        $('#business-id').focus();
-        $('#business-id').select();
+        editId();
       }
       if (cmd === 'context-move') {
         state.search = '';
@@ -2866,29 +2926,27 @@ export function mountWorkspace({
     $('.membership-search span').textContent = holder.querySelector('.membership-search span').textContent;
   });
 
+  /** Who has this role: only the sub-sections that hold something (or a removed row to put
+   *  back); one line when nothing does. Both add buttons stay in the header. */
   function whoSection(r) {
     const as = assignments(r), globals = model.globals.filter(g => g.parent === r.rid), sentence = state.reachView !== 'fields';
     if (isEveryoneRole(r) && !as.length && !globals.length) return everyoneWhoHtml();
+    const removedAs = removedUnder('scope', r.rid, x => x.kind === 'RoleAssignment'), removedGlobals = removedUnder('globals', r.rid, () => true);
     const views = as.length ? `<div class="seg in" role="group" aria-label="Show field assignments as"><button type="button" data-command="reach-view" data-value="flow" aria-pressed="${sentence}">Sentence</button><button type="button" data-command="reach-view" data-value="fields" aria-pressed="${!sentence}">Fields</button></div>` : '';
-    return `<section class="rp-sec" data-role-section="who" tabindex="-1" aria-labelledby="role-who-h"><div class="rp-sh"><h2 id="role-who-h">Who has this role</h2><span class="rp-cnt">${plural(as.length, 'field assignment', 'field assignments')} · ${plural(globals.length, 'user or group', 'users or groups')}</span><span class="spacer"></span><button type="button" class="ui-btn sm" data-command="add-assignment" aria-label="Add field assignment">${icon('plus')}Field assignment</button><button type="button" class="ui-btn sm" data-command="add-global" aria-label="Add a user or group">${icon('plus')}User / group</button></div>` +
-      `<h3 class="rp-sub">${icon('fieldAssignment')}Through a field <span class="n">${as.length}</span>${views}</h3>${as.length ? as.map(sentence ? assignmentSentence : assignmentFields).join('') : '<p class="rp-empty">No field assignment. Users named in an object’s field get the role on that object.</p>'}${removedUnder('scope', r.rid, x => x.kind === 'RoleAssignment').map(removedAssignment).join('')}` +
-      `<h3 class="rp-sub">${icon('globe')}Directly, by user or group <span class="n">${globals.length}</span></h3>${renderMemberships(r)}</section>`;
+    const field = as.length || removedAs.length ? `<h3 class="rp-sub">${icon('fieldAssignment')}Through a field <span class="n">${as.length}</span>${views}</h3>${as.map(sentence ? assignmentSentence : assignmentFields).join('')}${removedAs.map(removedAssignment).join('')}` : '';
+    const direct = globals.length || removedGlobals.length ? `<h3 class="rp-sub">${icon('globe')}Directly, by user or group <span class="n">${globals.length}</span></h3>${renderMemberships(r)}` : '';
+    const empty = field || direct ? '' : '<p class="rp-empty">No field assignment and no user or group. Users named in an object’s field get the role on that object.</p>';
+    return `<section class="rp-sec" data-role-section="who" data-field-assignment-count="${as.length}" data-direct-member-count="${globals.length}" tabindex="-1" aria-labelledby="role-who-h"><div class="rp-sh"><h2 id="role-who-h">Who has this role</h2><span class="rp-cnt">${plural(as.length, 'field assignment', 'field assignments')} · ${plural(globals.length, 'user or group', 'users or groups')}</span><span class="spacer"></span><button type="button" class="ui-btn sm" data-command="add-assignment" aria-label="Add field assignment">${icon('plus')}Field assignment</button><button type="button" class="ui-btn sm" data-command="add-global" aria-label="Add a user or group">${icon('plus')}User / group</button></div>` +
+      field + direct + empty + '</section>';
   }
 
-  /** One quiet line under the role name: what it is held through, and what its
-   *  grants allow. An operation granted only under a condition reads "on some
-   *  objects"; plain "May …" needs at least one statement without a condition. */
+  /** One quiet line under the role name: what it is held through, then what it gets by
+   *  origin: what it adds itself, what it inherits from each parent role, and how many
+   *  statements apply to every user (*) (roleGrantSentence). */
   function roleSummaryLine(r, groups) {
     const as = assignments(r).length, globals = model.globals.filter(g => g.parent === r.rid).length;
-    const { always, some, none } = roleAccess(groups);
-    const list = xs => xs.join(', ').replace(/, ([^,]*)$/, ' and $1');
     const held = as || globals ? 'Held through ' + [as ? plural(as, 'field assignment', 'field assignments') : '', globals ? plural(globals, 'user or group', 'users or groups') : ''].filter(Boolean).join(' and ') + '.' : isEveryoneRole(r) ? EVERY_USER_HOLDS : 'No one holds this role yet.';
-    const granted = [always.length ? 'May ' + list(always) : '', some.length ? (always.length ? '' : 'May ') + list(some) + ' on some objects' : ''].filter(Boolean).join('; ');
-    // A role with no statement of its own still gets what is granted to everyone: say so, or a new
-    // role reads as if it had been given access.
-    const onlyEveryone = !!granted && !isEveryoneRole(r) && groups.every(g => g.origin === 'everyone' || !g.rows.some(x => x.counted));
-    const may = !granted ? 'Nothing grants it anything.' : granted + (onlyEveryone ? ', only through grants to everyone' : '') + (none.length ? '; ' + list(none) + ': Not granted.' : '.');
-    return `<p class="rp-summary">${esc(held + ' ' + may)}</p>`;
+    return `<p class="rp-summary">${esc(held + ' ' + roleGrantSentence(groups))}</p>`;
   }
 
   function mountBuilder() {
@@ -3166,9 +3224,9 @@ export function mountWorkspace({
     const sourceHint = createOnly() && info.scope === 'resource' ? 'Create has no resource. Choose a new field instead.' : '';
     const chips = Array.isArray(c.Right) && c.Right.every(v => ['string','number','boolean'].includes(typeof v));
     const fieldName = info.prop?.label ?? c.Left;
-    const literalControl = chips ? conditionChipsHtml({ values: c.Right, left: c.Left, list: c.Comparison !== 'ExactTypeOf' && list, types: isType && Object.keys(schemaData.classes), saved: baseline.policies, attrs: pathAttrs(path), path: encode(path), fieldName }) : typeof c.Right==='string'?`<textarea class="condition-value" rows="1" aria-label="Value of ${esc(fieldName)}" title="${esc(c.Right)}" spellcheck="false" data-condition='${encode([...path,'Condition','Right'])}'>${esc(c.Right)}</textarea>`:`<button class="schema-slot schema-value" data-command="edit-condition-value" ${pathAttrs(path)} aria-label="Edit condition value as JSON" title="Edit value without changing its JSON type"><code>${esc(JSON.stringify(c.Right??null, null, 2))}</code>${icon('edit')}</button>`;
+    const literalControl = chips ? conditionChipsHtml({ values: c.Right, left: c.Left, list: c.Comparison !== 'ExactTypeOf' && list, types: isType && Object.keys(schemaData.classes), saved: baseline.policies, attrs: pathAttrs(path), path: encode(path), fieldName, expanded: expandedValues.has(valuesKey(path)) }) : c.Right==='user'?`<span class="condition-value-slot"><button type="button" class="chip token-chip" data-command="edit-user-token" title="The current user: the user whose access is checked. Stored as user. Click to edit as text." aria-label="Value of ${esc(fieldName)}: the current user (user). Edit as text">${icon('assignment')}<span class="nm">Current user</span><code>user</code></button><textarea class="condition-value" rows="1" aria-label="Value of ${esc(fieldName)}" spellcheck="false" data-condition='${encode([...path,'Condition','Right'])}' hidden>user</textarea></span>`: typeof c.Right==='string'?`<textarea class="condition-value" rows="1" aria-label="Value of ${esc(fieldName)}" title="${esc(c.Right)}" spellcheck="false" data-condition='${encode([...path,'Condition','Right'])}'>${esc(c.Right)}</textarea>`:`<button class="schema-slot schema-value" data-command="edit-condition-value" ${pathAttrs(path)} aria-label="Edit condition value as JSON" title="Edit value without changing its JSON type"><code>${esc(JSON.stringify(c.Right??null, null, 2))}</code>${icon('edit')}</button>`;
     const typePreview = '<span class="type-value-preview">'+(values.filter(Boolean).map(value=>'<code>'+esc(value)+'</code>').join('')||'<strong>Choose type…</strong>')+'</span>';
-    return `<div class="schema-condition"><div class="logic-predicate"><div class="logic-comparison"><div class="schema-slot schema-source-control" data-source="${esc(info.scope)}">${['new.','resource.'].includes(prefix)?`<button type="button" class="schema-source" data-command="schema-source" ${pathAttrs(path)} aria-label="Value source: ${esc(prefix.slice(0,-1))}" title="Change value source">${esc(prefix)}</button>`:''}<button type="button" class="schema-field-picker schema-property" data-command="schema-property" ${pathAttrs(path)} aria-label="Choose property: ${esc(c.Left)}" title="${esc(c.Left+' · '+(info.prop?.description||currentLabel))}"><span><code>${esc(prefix?c.Left.slice(prefix.length):c.Left)}</code>${showLabel?'<strong>'+esc(currentLabel)+'</strong>':''}</span>${icon('down')}</button></div><button class="schema-operator" data-command="schema-operator" ${pathAttrs(path)} aria-label="Comparison: ${esc(c.Comparison??'=')}">${esc(comparisonLabels[c.Comparison]??c.Comparison??'is')}${icon('down')}</button>${!['Empty','NotEmpty'].includes(c.Comparison)?selectValue&&!chips?`<button class="schema-slot schema-value ${values.every(v=>!v)?'placeholder':''}" data-command="schema-value" ${pathAttrs(path)} aria-label="Choose ${isType?'object type':'list item'}: ${esc(list?selectedItems.map(i=>i.label+' ('+i.id+')').join(', '):values.join(', '))}" title="${esc(list?selectedItems.map(i=>i.label+' — '+i.token).join('\n'):values.join(', '))}">${list?listValuePreview(info.prop,selectedItems):typePreview}${icon('down')}</button>`:literalControl:''}</div>${logicTools(path)}</div>${hint?'<div class="schema-note">'+esc(hint)+'</div>':''}${sourceHint?'<div class="schema-note">'+esc(sourceHint)+'</div>':''}${info.type&&schemaCache.failure(info.type)?'<div class="schema-note" role="note">No property list for '+esc(info.type)+'. The field and value stay editable as text.</div>':''}${missing?'<div class="schema-note">'+missing+' selected value'+(missing===1?'':'s')+' not found in this list. Open the value to review.</div>':''}${unfamiliar?'<div class="schema-note">'+esc(c.Left)+' is not in the loaded '+esc(info.type)+' properties. Value kept.</div>':''}${info.prop&&/List|Tag/.test(info.prop.configClass)&&!list?'<div class="schema-note">List metadata is unavailable. Existing value preserved.</div>':''}</div>`;
+    return `<div class="schema-condition"><div class="logic-predicate"><div class="logic-comparison"><div class="schema-slot schema-source-control" data-source="${esc(info.scope)}">${['new.','resource.'].includes(prefix)?`<button type="button" class="schema-source" data-command="schema-source" ${pathAttrs(path)} aria-label="Value source: ${esc(prefix.slice(0,-1))}" title="Change value source">${esc(prefix)}</button>`:''}<button type="button" class="schema-field-picker schema-property" data-command="schema-property" ${pathAttrs(path)} aria-label="Choose property: ${esc(c.Left)}" title="${esc(c.Left+' · '+(info.prop?.description||currentLabel))}"><span><code>${esc(prefix?c.Left.slice(prefix.length):c.Left)}</code>${showLabel?'<strong>'+esc(currentLabel)+'</strong>':''}</span>${icon('down')}</button></div><button class="schema-operator" data-command="schema-operator" ${pathAttrs(path)} aria-label="Comparison: ${esc(c.Comparison??'=')}">${esc(comparisonLabels[c.Comparison]??c.Comparison??'is')}${icon('down')}</button>${!['Empty','NotEmpty'].includes(c.Comparison)?selectValue&&!chips?`<button class="schema-slot schema-value ${values.every(v=>!v)?'placeholder':''}" data-command="schema-value" ${pathAttrs(path)} aria-label="Choose ${isType?'object type':'list item'}: ${esc(list?selectedItems.map(i=>i.label+' ('+i.id+')').join(', '):values.join(', '))}" title="${esc(list?selectedItems.map(i=>i.label+' · '+i.token).join('\n'):values.join(', '))}">${list?listValuePreview(info.prop,selectedItems):typePreview}${icon('down')}</button>`:literalControl:''}</div>${logicTools(path)}</div>${hint?'<div class="schema-note">'+esc(hint)+'</div>':''}${sourceHint?'<div class="schema-note">'+esc(sourceHint)+'</div>':''}${info.type&&schemaCache.failure(info.type)?'<div class="schema-note" role="note">No property list for '+esc(info.type)+'. The field and value stay editable as text.</div>':''}${missing?'<div class="schema-note">'+missing+' selected value'+(missing===1?'':'s')+' not found in this list. Open the value to review.</div>':''}${unfamiliar?'<div class="schema-note">'+esc(c.Left)+' is not in the loaded '+esc(info.type)+' properties. Value kept.</div>':''}${info.prop&&/List|Tag/.test(info.prop.configClass)&&!list?'<div class="schema-note">List metadata is unavailable. Existing value preserved.</div>':''}</div>`;
   }
 
   function schemaEntries(p) {
@@ -3813,15 +3871,30 @@ export function mountWorkspace({
   }
 
   function historyValue(value, patch, snapshot) {
-    if (value === undefined) return '—';
+    if (value === undefined) return '–';
     if (patch?.field === 'parent') {
       if (!value) return patch.collection === 'roles' ? 'Top-level roles' : ['policies', 'folders'].includes(patch.collection) ?
-        'Policy root' : '—';
+        'Policy root' : '–';
       const row = [...snapshot.roles, ...snapshot.folders, ...snapshot.scope].find(r => r.rid === value);
       return row?.kind === 'RoleAssignment' ? 'Assignment · ' + row.source + ' / ' + row.field : row?.name ?? String(value);
     }
     if (patch?.field === 'kind' && reachDirections[value]) return reachDirections[value].label;
-    return value === undefined || value === '' ? '—' : typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
+    return value === undefined || value === '' ? '–' : typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
+  }
+
+  /** A test tab is named after what it tests: its object, else the type it was opened for. */
+  function testTabLabel(kind) {
+    const key = kind === 'matrix' ? `matrix:${state.matrixTest.role}:${state.matrixTest.type}` : 'object:' + state.objectTest.rid;
+    const q = state.tests.get(key), object = q?.resource ? [...context.objects, ...context.prototypes].find(o => o.rid === q.resource) : null;
+    return testTabName({ action: q?.action, type: kind === 'matrix' ? state.matrixTest.type : '',
+      objectName: object?.name ?? (kind === 'object' ? state.objectTest.name : '') });
+  }
+
+  /** The test tabs follow the chosen object and action without rebuilding the strip. */
+  function syncTestTabLabels() {
+    const object = $('#tabs [data-command="open-test"] .tab-label'), matrix = $('#tabs [data-command="matrix-test"] .tab-label');
+    if (object && state.objectTest) object.textContent = testTabLabel('object');
+    if (matrix && state.matrixTest) matrix.textContent = testTabLabel('matrix');
   }
 
   let lastActiveTab = null;
@@ -3834,10 +3907,11 @@ export function mountWorkspace({
       const r = model[t.kind === 'role' ? 'roles' : 'policies'].find(x => x.rid === t.rid);
       const active = !state.performanceShowing && !state.matrixShowing && !state.testing && !state.historyShowing && !state.reviewing && !state.empty && t.rid === state.rid;
       return `<div class="doc-tab ${active?'active':''}" role="presentation"><button ${tabAttrs(t.kind+':'+t.rid,active)} data-open="${t.rid}" data-kind="${t.kind}" title="${esc(r.name)}">${icon(t.kind)}<span class="tab-label">${esc(r.name)}</span>${dirtyMark(r.rid)}</button>${ib('close','close-tab','Close '+r.name+' (Delete)','data-rid="'+r.rid+'" tabindex="-1"')}</div>`;
-    }).join('') + (state.objectTest ? `<div class="doc-tab ${state.testing&&!state.matrixTesting&&!state.reviewing&&!state.historyShowing?'active':''}" role="presentation"><button ${tabAttrs('test',state.testing&&!state.matrixTesting&&!state.reviewing&&!state.historyShowing)} data-command="open-test">${icon('check')}<span>Access test</span></button>${ib('close','close-object-test','Close access test (Delete)','tabindex="-1"')}</div>` : '') + (state.matrixTest ? `<div class="doc-tab ${state.matrixTesting&&!state.reviewing&&!state.historyShowing?'active':''}" role="presentation"><button ${tabAttrs('matrix-test',state.matrixTesting&&!state.reviewing&&!state.historyShowing)} data-command="matrix-test">${icon('run')}<span>Test · ${esc(state.matrixTest.type)}</span></button>${ib('close','close-matrix-test','Close matrix test','tabindex="-1"')}</div>` : '') + (state.reviewOpen ?
+    }).join('') + (state.objectTest ? `<div class="doc-tab ${state.testing&&!state.matrixTesting&&!state.reviewing&&!state.historyShowing?'active':''}" role="presentation"><button ${tabAttrs('test',state.testing&&!state.matrixTesting&&!state.reviewing&&!state.historyShowing)} data-command="open-test">${icon('check')}<span class="tab-label">${esc(testTabLabel('object'))}</span></button>${ib('close','close-object-test','Close access test (Delete)','tabindex="-1"')}</div>` : '') + (state.matrixTest ? `<div class="doc-tab ${state.matrixTesting&&!state.reviewing&&!state.historyShowing?'active':''}" role="presentation"><button ${tabAttrs('matrix-test',state.matrixTesting&&!state.reviewing&&!state.historyShowing)} data-command="matrix-test">${icon('run')}<span class="tab-label">${esc(testTabLabel('matrix'))}</span></button>${ib('close','close-matrix-test','Close matrix test','tabindex="-1"')}</div>` : '') + (state.reviewOpen ?
       `<div class="doc-tab review-tab ${state.reviewing&&!state.historyShowing?'active':''}" role="presentation"><button ${tabAttrs('review',state.reviewing&&!state.historyShowing)} data-command="review">${icon('changes')}<span>${UNSAVED_CHANGES}</span></button>${ib('close','close-review','Close unsaved changes (Delete)','tabindex="-1"')}</div>` :
       '');
     const tabs = [...root.querySelectorAll('[role="tab"]')], active = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
+    $('[data-command="tabs-list"]')?.toggleAttribute('hidden', !tabs.length);
     const target = tabs.find(tab => tab.dataset.tabKey === focused) ?? active ?? tabs[0];
     for (const tab of tabs) tab.tabIndex = tab === target ? 0 : -1;
     $('#editor').setAttribute('role', 'tabpanel');
@@ -3881,12 +3955,50 @@ export function mountWorkspace({
     }
   });
 
+  /** The record's name is the page heading (a text field only while it is edited), its ID
+   *  is code (a field only while edited), and its RID is one click from the clipboard. */
   function recordHead(r) {
-    const id = state.idDraft.get(r.rid) ?? r.id;
+    const id = state.idDraft.get(r.rid) ?? r.id, editingId = id !== r.id;
     const crumb = state.kind === 'policy' ? folderPath(r.parent) : rolePath(r.parent);
-    const parentRole = state.kind === 'role' ? roleByRid(r.parent) : null;
-    return `<header class="record-header"><span class="record-symbol ${state.kind==='role'?'role-symbol':''}">${state.kind==='role'?roleMark(ancestry(model.roles,r.rid).length):icon(state.kind)}</span><div class="record-identity"><div class="identity-main"><textarea class="record-name" rows="1" data-record="name" aria-label="${state.kind==='role'?'Role':'Policy'} name" title="${esc(r.name)}" spellcheck="false">${esc(r.name)}</textarea><div class="identity-line"><label for="business-id" class="sr-only">ID</label><textarea id="business-id" rows="1" data-identity="${r.rid}" aria-label="ID" spellcheck="false" title="Edit ID · Enter saves · Escape cancels">${esc(id)}</textarea><button class="id-save icon-button" data-command="save-id" title="Save ID (Enter)" aria-label="Save ID" ${id===r.id?'hidden':''}>${icon('valid')}</button></div></div>${state.kind==='policy'&&crumb?`<span class="record-crumb">${icon('folder')}${esc(crumb)}</span>`:''}${parentRole?`<span class="record-crumb">Inherits <button type="button" class="link-button" data-command="open-role" data-rid="${parentRole.rid}">${esc(parentRole.name)}</button></span>`:''}<div id="id-error" class="field-error" role="alert"></div></div><div class="record-tools">${state.kind==='policy'?`<label class="enabled-state" title="${r.enabled?'Enabled: its statements take part in access decisions':'Disabled: its statements take no part in access decisions'}"><input type="checkbox" role="switch" class="switch" data-record="enabled" ${r.enabled?'checked':''}>Enabled</label>`:`<button class="test-trigger ui-btn sm ${state.testOpen.has(testKey())?'active':''}" data-command="check" aria-expanded="${state.testOpen.has(testKey())}">${icon('check')}<span>Test role</span></button>`}${ib('more','record-more','Record actions')}</div></header>`;
+    const parentRole = state.kind === 'role' ? roleByRid(r.parent) : null, kindWord = state.kind === 'role' ? 'Role' : 'Policy';
+    const saved = !String(r.rid).startsWith('draft:');
+    const rid = saved ? `<button type="button" class="record-rid" data-command="context-copy-rid" data-kind="${state.kind}" data-rid="${esc(r.rid)}" title="Copy RID">RID <code>${esc(r.rid)}</code></button>` : '';
+    // Saved or draft, per record, next to its ID (the top bar says it for the workspace).
+    const unsaved = !saved || !!dirtyMark(r.rid);
+    const mark = `<span class="record-state" title="This ${kindWord.toLowerCase()} has changes that are not saved to ${esc(environment.name)}. Review saves them." ${unsaved?'':'hidden'}>${UNSAVED}</span>`;
+    return `<header class="record-header" data-record-kind="${state.kind}" data-record-rid="${esc(r.rid)}" data-record-id="${esc(r.id)}" data-record-state="${unsaved?'draft':'saved'}"><span class="record-symbol ${state.kind==='role'?'role-symbol':''}">${state.kind==='role'?roleMark(ancestry(model.roles,r.rid).length):icon(state.kind)}</span><div class="record-identity"><div class="identity-main"><h1 class="record-title"><button type="button" class="record-title-text" data-command="edit-name" title="Rename">${esc(r.name)}</button></h1><textarea class="record-name" rows="1" data-record="name" aria-label="${kindWord} name" title="${esc(r.name)}" spellcheck="false" hidden>${esc(r.name)}</textarea><div class="identity-line"><button type="button" class="record-id" data-command="edit-id" title="Edit ID" ${editingId?'hidden':''}><code>${esc(r.id)}</code></button><textarea id="business-id" rows="1" data-identity="${r.rid}" aria-label="ID" spellcheck="false" title="Edit ID · Enter saves · Escape cancels" ${editingId?'':'hidden'}>${esc(id)}</textarea><button class="id-save icon-button" data-command="save-id" title="Save ID (Enter)" aria-label="Save ID" ${editingId?'':'hidden'}>${icon('valid')}</button>${mark}${rid}</div></div>${state.kind==='policy'&&crumb?`<span class="record-crumb">${icon('folder')}${esc(crumb)}</span>`:''}${parentRole?`<span class="record-crumb">Inherits <button type="button" class="link-button" data-command="open-role" data-rid="${parentRole.rid}">${esc(parentRole.name)}</button></span>`:''}<div id="id-error" class="field-error" role="alert"></div></div><div class="record-tools">${state.kind==='policy'?`<label class="enabled-state" title="${r.enabled?'Enabled: its statements take part in access decisions':'Disabled: its statements take no part in access decisions'}"><input type="checkbox" role="switch" class="switch" data-record="enabled" ${r.enabled?'checked':''}>Enabled</label>`:`<button type="button" class="ui-btn sm" data-command="matrix-role" data-rid="${esc(r.rid)}">${icon('matrix')}<span>Show in matrix</span></button><button class="test-trigger ui-btn sm ${state.testOpen.has(testKey())?'active':''}" data-command="check" aria-expanded="${state.testOpen.has(testKey())}">${icon('check')}<span>Test role</span></button>`}${ib('more','record-more','Record actions')}</div></header>`;
   }
+
+  /** Shows the name field in place of the heading and puts the caret in it. */
+  function editName() {
+    const field = $('#editor .record-name'), view = $('#editor .record-title');
+    if (!field) return;
+    if (view) view.hidden = true;
+    field.hidden = false;
+    field.focus(); field.select?.();
+  }
+  /** Shows the ID field in place of the ID and puts the caret in it. */
+  function editId() {
+    const field = $('#business-id');
+    if (!field) return;
+    $('#editor .record-id')?.setAttribute('hidden', '');
+    field.hidden = false;
+    field.focus(); field.select?.();
+  }
+  // Leaving a header field shows the heading again (the ID only once no ID change waits).
+  document.addEventListener('focusout', e => {
+    const el = e.target;
+    if (!el?.isConnected || !el.closest?.('.record-header')) return;
+    if (el.matches('.record-name')) {
+      el.hidden = true;
+      const view = $('#editor .record-title');
+      if (view) { view.hidden = false; view.querySelector('.record-title-text').textContent = el.value; }
+    }
+    if (el.matches('#business-id') && el.value === current()?.id && !state.idDraft.has(current()?.rid)) {
+      el.hidden = true;
+      $('#editor .record-id')?.removeAttribute('hidden');
+    }
+  });
 
   /** Centre tabs for a policy: Rules | JSON | Changes | Test. */
   function policyTabs(p) {
@@ -3916,11 +4028,12 @@ export function mountWorkspace({
     return `<div class="state-block error-state" role="alert"><h2>${icon('warning')}The ${STATEMENTS_TAB} view cannot be shown: the JSON does not parse.</h2><p>Line ${problem.line}: ${esc(problem.message.replace(/[^.!?]$/, m => m + '.'))} Your text is kept; the saved policy has not changed.</p><button type="button" class="ui-btn sm" data-command="json-goto-line" data-line="${problem.line}">Go to line ${problem.line}</button><pre class="json-excerpt" aria-label="Lines ${from+1} to ${to}">${lines.slice(from, to).map((line, i) => `<span class="ln ${from+i+1===problem.line?'mark':''}"><span class="lno">${from+i+1}</span>${esc(line)}</span>`).join('')}</pre></div>`;
   }
 
-  /** Statements that differ from the saved copy, by position in the draft. */
+  /** Statements that differ from the saved copy, by position in the draft, each with
+   *  the parts that differ (none for an added or only moved statement). */
   function changedStatements(p) {
     const saved = baseline.policies.find(x => x.rid === p.rid)?.content?.Statement;
-    if (!Array.isArray(saved) || !Array.isArray(p.content?.Statement)) return new Set(p.rid.startsWith('draft:') ? (p.content?.Statement ?? []).map((_, i) => i) : []);
-    return new Set(diffStatements(saved, p.content.Statement).filter(c => c.afterIndex >= 0).map(c => c.afterIndex));
+    if (!Array.isArray(saved) || !Array.isArray(p.content?.Statement)) return new Map(p.rid.startsWith('draft:') ? (p.content?.Statement ?? []).map((_, i) => [i, []]) : []);
+    return new Map(diffStatements(saved, p.content.Statement).filter(c => c.afterIndex >= 0).map(c => [c.afterIndex, c.parts]));
   }
 
   function chipHTML(chip, compact = false) {
@@ -3928,15 +4041,16 @@ export function mountWorkspace({
     return `<span class="chip ${chip.kind}" title="${esc(chip.name + (chip.id && chip.id !== chip.name ? ' · ' + chip.id : ''))}">${icon(glyph)}<span class="nm">${esc(chip.name)}</span>${!compact && chip.kind === 'role' ? `<code>${esc(chip.id)}</code>` : ''}</span>`;
   }
 
-  function opsHTML(actions) {
-    const on = A.filter(a => actions[a]);
-    return `<span class="ops" role="img" aria-label="${on.length ? 'Operations: ' + esc(on.join(', ')) : 'No action ticked'}">${A.map(a => `<b class="${actions[a] ? 'on' : 'off'}" aria-hidden="true">${actions[a] ? a[0] : ''}</b>`).join('')}</span>`;
+  /** A statement's C R U D in the shared notation: a filled chip when it applies to all
+   *  objects, a plain letter when its resource has a condition. */
+  function opsHTML(actions, allObjects) {
+    return crudNotationHtml(crudSlots(A.filter(a => actions[a]), allObjects ? 'all' : 'condition'), { className: 'ops' });
   }
 
   /** One statement on one line: number, effect, who, C R U D, resource summary. */
   function statementRow(s, i, open, dirty, count) {
     const sum = statementSummary(s, model.roles), effect = sum.effect;
-    return `<div class="st ${i===state.statement?'sel':''}" data-statement-row="${i}">${dirty?'<span class="dmark" title="Differs from the saved copy"></span>':''}<button type="button" class="st-main" data-command="select-statement" data-index="${i}" aria-expanded="${open}" ${open?'aria-controls="st-detail"':''} aria-label="${esc('Statement ' + (i + 1) + ': ' + statementSentence(s, model.roles) + (dirty ? ' Changed.' : ''))}" title="${esc(sum.note || sum.resource.text)}"><span class="n">${i+1}</span><span class="eff ${esc(effect.toLowerCase())}">${icon(effect==='Deny'?'deny':'allow')}${esc(effect)}</span><span class="who">${sum.subjects.map(c => chipHTML(c, true)).join('')}</span>${sum.nothing?`<span class="res nothing">${esc(sum.nothing)}</span>`:`${opsHTML(sum.actions)}<span class="res">${esc(sum.resource.text)}${sum.note?` <em>· ${esc(sum.note.split('\n')[0])}</em>`:''}</span>`}</button><span class="st-tools" role="group" aria-label="Statement ${i+1} actions">${ib('move-up','statement-move',withShortcut('Move statement '+(i+1)+' up', 'accessStatement.move'),`tabindex="-1" data-index="${i}" data-to="${i-1}" ${i===0?'disabled':''}`)}${ib('move-down','statement-move','Move statement '+(i+1)+' down ('+shortcutLabels('accessStatement.move')[1]+')',`tabindex="-1" data-index="${i}" data-to="${i+1}" ${i===count-1?'disabled':''}`)}${ib('copy','statement-duplicate',withShortcut('Duplicate statement '+(i+1), 'accessStatement.duplicate'),`tabindex="-1" data-index="${i}"`)}${ib('trash','statement-delete',withShortcut('Remove statement '+(i+1), 'accessStatement.delete'),`tabindex="-1" data-index="${i}" ${count<=1?'disabled':''}`)}</span></div>`;
+    return `<div class="st ${i===state.statement?'sel':''}" data-statement-row="${i}">${dirty?'<span class="dmark" title="Differs from the saved copy"></span>':''}<button type="button" class="st-main" data-command="select-statement" data-index="${i}" aria-expanded="${open}" ${open?'aria-controls="st-detail"':''} aria-label="${esc(statementLabel(i) + ': ' + statementSentence(s, model.roles) + (dirty ? ' Changed.' : ''))}" title="${esc(sum.resource.text)}"><span class="n">${i+1}</span><span class="eff ${esc(effect.toLowerCase())}">${icon(effect==='Deny'?'deny':'allow')}${esc(effect)}</span><span class="who">${sum.subjects.map(c => chipHTML(c, true)).join('')}</span>${sum.nothing?`<span class="res nothing">${esc(sum.nothing)}</span>`:`${opsHTML(sum.actions, sum.resource.text === 'all objects')}<span class="res">${esc(sum.resource.text)}</span>`}${sum.note?`<span class="st-note" title="${esc(sum.note)}" aria-label="Note: ${esc(sum.note)}">${icon('note')}</span>`:''}</button><span class="st-tools" role="group" aria-label="Actions for #${i+1}">${ib('move-up','statement-move',withShortcut('Move #'+(i+1)+' up', 'accessStatement.move'),`tabindex="-1" data-index="${i}" data-to="${i-1}" ${i===0?'disabled':''}`)}${ib('move-down','statement-move','Move #'+(i+1)+' down ('+shortcutLabels('accessStatement.move')[1]+')',`tabindex="-1" data-index="${i}" data-to="${i+1}" ${i===count-1?'disabled':''}`)}${ib('copy','statement-duplicate',withShortcut('Duplicate #'+(i+1), 'accessStatement.duplicate'),`tabindex="-1" data-index="${i}"`)}${ib('trash','statement-delete',withShortcut('Remove #'+(i+1), 'accessStatement.delete'),`tabindex="-1" data-index="${i}" ${count<=1?'disabled':''}`)}</span></div>`;
   }
 
   /** A stored Deny statement: kept as it is, with one way out. BMP is grant-only,
@@ -3954,16 +4068,23 @@ export function mountWorkspace({
     return `<span class="effect-value missing">${esc(s.Effect === undefined ? 'Missing' : typeof s.Effect === 'string' ? s.Effect : JSON.stringify(s.Effect))}</span><span class="effect-note">The server grants only through Allow.</span><button type="button" class="ui-tbtn" data-command="rule-effect" data-effect="Allow">Set to Allow</button>`;
   }
 
-  function statementDetail(s, i) {
-    const note = ruleDescription(s);
-    return `<div class="xp" id="st-detail" role="group" aria-label="Statement ${i+1}"><div class="xr"><label id="xr-effect">Effect</label><div class="xv">${effectValue(s)}</div></div><div class="xr"><label>Who</label><div class="xv">${subjectsUI(s)}</div></div><div class="xr"><label id="xr-can">Can</label><div class="xv action-toggles" role="group" aria-labelledby="xr-can">${A.map(a=>`<label class="opc"><input type="checkbox" data-action="${a}" ${pbacActions(s.Action).includes(a)?'checked':''}>${a}</label>`).join('')}</div></div><div class="xr top"><label>On</label><div class="xv col">${condition(s.Resource,[])}</div></div><div class="xr"><label>Note</label><div class="xv">${note?`<span class="note-text">${esc(note)}</span>`:'<span class="quiet">Companion note, not part of the statement.</span>'}<button type="button" class="ui-tbtn" data-command="rule-name">${note?'Edit':'Add note'}</button></div></div></div>`;
+  /** The open statement. Effect has a row only when it is not Allow (Deny, unknown or
+   *  missing); Note only when there is a note, else a quiet "Add note". A field that
+   *  differs from the saved copy carries a change dot. */
+  function statementDetail(s, i, parts = []) {
+    const note = ruleDescription(s).trim(), changed = changedFields(parts);
+    const label = (field, text, id = '') => `<label${id?` id="${id}"`:''}${changed.has(field)?' class="changed-field"':''}>${text}${changed.has(field)?'<span class="change-dot" title="Changed, not saved" aria-label="changed, not saved"></span>':''}</label>`;
+    const effect = pbacEffect(s.Effect) === 'Allow' && !changed.has('effect') ? '' : `<div class="xr">${label('effect', 'Effect', 'xr-effect')}<div class="xv">${effectValue(s)}</div></div>`;
+    const noteRow = note ? `<div class="xr top">${label('note', 'Note')}<div class="xv"><span class="note-text" title="Companion note, not part of the statement">${esc(note)}</span><button type="button" class="ui-tbtn" data-command="rule-name">Edit</button></div></div>` :
+      `<div class="xr">${changed.has('note')?label('note', ''):'<span></span>'}<div class="xv"><button type="button" class="ui-tbtn note-add" data-command="rule-name" title="Companion note, not part of the statement">${icon('plus')}Add note</button></div></div>`;
+    return `<div class="xp" id="st-detail" role="group" aria-label="#${i+1}">${effect}<div class="xr">${label('who', 'Who')}<div class="xv">${subjectsUI(s)}</div></div><div class="xr">${label('can', 'Can', 'xr-can')}<div class="xv action-toggles" role="group" aria-labelledby="xr-can">${A.map(a=>`<label class="opc"><input type="checkbox" data-action="${a}" ${pbacActions(s.Action).includes(a)?'checked':''}>${a}</label>`).join('')}</div></div><div class="xr top">${label('on', 'On')}<div class="xv col">${condition(s.Resource,[])}</div></div>${noteRow}</div>`;
   }
 
   /** Read-only JSON beside the rules, marking the selected statement's lines. */
   function jsonBeside(p) {
     const text = state.raw.get(p.rid) ?? JSON.stringify(p.content, null, 2), lines = tokenizePBAC(text);
     const range = statementLines(text)[state.statement];
-    return `<aside class="json-beside" aria-label="Policy JSON, read only"><div class="jh"><code>${esc(p.id)}.json</code><span class="quiet">read-only here, edit on the JSON tab</span></div><pre class="json-lines">${lines.map((tokens, i) => `<span class="ln ${range && i+1 >= range.from && i+1 <= range.to ? 'mark' : ''}"><span class="lno">${i+1}</span>${tokens.map(t => t.type ? `<span class="pbac-${t.type}">${esc(t.text)}</span>` : esc(t.text)).join('')}</span>`).join('')}</pre>${range?`<div class="jf" role="status">Lines ${range.from} to ${range.to} are statement ${state.statement+1}</div>`:''}</aside>`;
+    return `<aside class="json-beside" aria-label="Policy JSON, read only"><div class="jh"><code>${esc(p.id)}.json</code><span class="quiet">read-only here, edit on the JSON tab</span></div><pre class="json-lines">${lines.map((tokens, i) => `<span class="ln ${range && i+1 >= range.from && i+1 <= range.to ? 'mark' : ''}"><span class="lno">${i+1}</span>${tokens.map(t => t.type ? `<span class="pbac-${t.type}">${esc(t.text)}</span>` : esc(t.text)).join('')}</span>`).join('')}</pre>${range?`<div class="jf" role="status">Lines ${range.from} to ${range.to} are #${state.statement+1}</div>`:''}</aside>`;
   }
 
   /** Rules and JSON side by side only where both keep a usable width (about 560 px each). */
@@ -4011,6 +4132,7 @@ export function mountWorkspace({
     e.preventDefault(); addTypedValue(readPath(e.target.dataset.valueAdd), e.target.value);
   });
   function addTypedValue(path, text) {
+    expandedValues.add(valuesKey(path));
     const typed = resolveTyped(text, knownValues(baseline.policies, getPath(statement().Resource, path).Condition.Left));
     if (!typed.value) return;
     commit(() => { statement().Resource = addValue(statement().Resource, path, typed.value); }, 'Added a condition value');
@@ -4030,16 +4152,18 @@ export function mountWorkspace({
   });
 
   // ── context panel: follows the selection (role summary, statement) ──
-  /** The matrix's own index, once the matrix has counted the saved policies and its
-   *  evidence is not loading: the panel shows the matrix's numbers or none at all,
-   *  never a count from fewer types. Never requests evidence itself. */
+  /** The matrix's own index over the saved policies: the panel shows the matrix's numbers
+   *  or none at all, never a count from fewer types. Without an index it starts the same
+   *  one-time evidence load the matrix uses (a read, cached per saved snapshot), so the
+   *  numbers come without opening the matrix first. */
   function matrixCounts() {
+    void matrixEvidence.ensure(baseline, () => collectMatrixReferences(baseline));
     const evidence = matrixEvidence.read();
-    if (!matrixIndex || matrixBaseline !== baseline) return { state: 'closed' };
     if (evidence.loading) return { state: 'loading' };
+    if (!matrixIndex || matrixBaseline !== baseline) { matrixIndex = createMatrixIndex(baseline, snapshot.classes, snapshot.typeChildren, evidence.value); matrixBaseline = baseline; }
     return { state: 'ready', index: matrixIndex, pending: false };
   }
-  const COUNT_WAIT = { closed: 'Open the matrix to count.', loading: 'Counting in the matrix…' };
+  const COUNT_WAIT = { loading: 'Counting types…' };
 
   function sectionCounts(role, action, note = true) {
     if (!baseline.roles.some(r => r.rid === role.rid)) return '<p class="qt">This role is not saved yet. Save it to see what it can do.</p>';
@@ -4058,10 +4182,15 @@ export function mountWorkspace({
     // Only Allow grants: a Deny statement is not listed under "Granted by".
     const entries = roleStatements(model, role.rid).filter(e => e.via !== 'condition' && e.effect === 'Allow');
     return `<div class="ch">${icon('role')}<div class="pn"><b>${esc(role.name)}</b><code>${esc(role.id)}</code></div>${open?`<button type="button" class="ui-tbtn" data-command="open-role" data-rid="${role.rid}">Open</button>`:''}</div>
-      <div class="cband">Who has it</div><div class="kv"><span>${icon('assignment')}Users</span><b>${users}</b></div><div class="kv"><span>${icon('globe')}Groups</span><b>${groups}</b></div><div class="kv"><span>${icon('fieldAssignment')}Field assignments</span><b>${fieldAssignments}</b></div>
-      <div class="cband">Role hierarchy</div><div class="kv"><span>Inherits from</span><b>${parent?`<button type="button" class="link-button" data-command="open-role" data-rid="${parent.rid}">${esc(parent.name)}</button>`:'No parent role'}</b></div><div class="kv"><span>Passes its statements to</span><b>${heirs} ${heirs===1?'role':'roles'}</b></div><p class="qt">Statements for every user (Subject *) apply to this role too. Inheritance is separate from policy folders.</p>
+      <div class="cband">Who has it</div>${isEveryoneRole(role) && !globals.length && !fieldAssignments ? `<p class="qt">${esc(EVERY_USER_HOLDS)}</p>` : `<div class="kv"><span>${icon('assignment')}Users</span><b>${users}</b></div><div class="kv"><span>${icon('globe')}Groups</span><b>${groups}</b></div><div class="kv"><span>${icon('fieldAssignment')}Field assignments</span><b>${fieldAssignments}</b></div>`}
+      <div class="cband">Role hierarchy</div><div class="kv"><span>Inherits from</span><b>${parent?`<button type="button" class="link-button" data-command="open-role" data-rid="${parent.rid}">${esc(parent.name)}</button>`:'No parent role'}</b></div><div class="kv"><span>Passes its statements to</span><b>${heirs} ${heirs===1?'role':'roles'}</b></div><p class="qt">Statements for ${EVERY_USER} apply to this role too. Inheritance is separate from policy folders.</p>
       <div class="cband">Granted by<span class="n">${entries.length} ${entries.length===1?'statement':'statements'}</span></div>${entries.slice(0, 12).map(e => `<button type="button" class="gl" title="${esc(e.policy.name)} #${e.index+1}" data-command="open-statement" data-rid="${e.policy.rid}" data-index="${e.index}"><span class="pl">${esc(e.policy.name)}</span><span class="sn">#${e.index+1}</span><span class="why">${esc(viaLabel(e))}${e.enabled?'':' · policy disabled'}</span></button>`).join('')}${entries.length>12?`<p class="qt">${entries.length-12} more on the role page.</p>`:''}
       <div class="cband">Can read, by section<span class="n">saved</span></div>${sectionCounts(role, 'Read')}`;
+  }
+
+  /** "Reads as" describes the draft while its record has unsaved changes, and says so. */
+  function draftPrefix(rid) {
+    return String(rid).startsWith('draft:') || changed(rid) || state.raw.has(rid) ? '<span class="draft-prefix">Draft:</span> ' : '';
   }
 
   function policyContext(p) {
@@ -4070,8 +4199,8 @@ export function mountWorkspace({
     if (!s) return '<p class="qt big">No statement selected.</p>';
     const sum = statementSummary(s, model.roles);
     const roles = sum.subjects.filter(c => c.kind === 'role' && c.rid).map(c => roleByRid(c.rid)).filter(Boolean);
-    const everyone = sum.subjects.some(c => c.kind === 'everyone') ? '<div class="ch">' + icon('globe') + '<div class="pn"><b>Everyone (*)</b><code>every user</code></div></div><p class="qt">A statement for * reaches every user, whatever their roles or groups.</p>' : '';
-    return `<div class="ch"><div class="pn"><b>Statement ${state.statement + 1}</b><code>${esc(p.name)}</code></div></div><div class="cband">Reads as</div><p class="qt big">${esc(readsAs(s, model.roles))}</p>${sum.effect === 'Allow' ? '<p class="qt">A grant is the policy decision only. It does not prove that the page or the write works for the user.</p>' : ''}${everyone}${roles.map(role => roleSummary(role)).join('')}`;
+    const everyone = sum.subjects.some(c => c.kind === 'everyone') ? '<div class="ch">' + icon('globe') + '<div class="pn"><b>' + EVERY_USER_START + '</b></div></div><p class="qt">A statement for * reaches every user, whatever their roles or groups.</p>' : '';
+    return `<div class="ch"><div class="pn"><b>${esc(statementRef(p.name, state.statement))}</b></div></div><div class="cband">Reads as</div><p class="qt big">${draftPrefix(p.rid)}${esc(readsAs(s, model.roles))}</p>${sum.effect === 'Allow' ? '<p class="qt">A grant is the policy decision only. It does not prove that the page or the write works for the user.</p>' : ''}${everyone}${roles.map(role => roleSummary(role)).join('')}`;
   }
 
   /** While the Test tab is open: the request and the statements that grant it, in trace order. */
@@ -4084,12 +4213,39 @@ export function mountWorkspace({
     return `<div class="ch"><div class="pn"><b>Result for this request</b></div></div>${!r ? '<p class="qt big">Run the test to see which statements grant it.</p>' : r.running ? '<p class="qt big">Testing saved policies…</p>' : r.error ? `<p class="qt big">${esc(r.error)}</p>` : `<div class="cband">Granting statements<span class="n">${granting.length} of ${rows.length}</span></div>${granting.map(rule => `<div class="gl"><span class="pl">${esc(rule.node.details.policyRid_name || rule.node.details.policyRid || 'Policy')}</span><span class="sn">#${/^\d+$/.test(rule.node.details.statementIndex ?? '') ? Number(rule.node.details.statementIndex) + 1 : '?'}</span><span class="why">Grants</span></div>`).join('') || '<p class="qt">No statement grants this request.</p>'}${thisPolicy}<p class="qt">When a role is tested, BMP picks a user who holds it for the object; the trace names which.</p>`}`;
   }
 
+  /** "Can do": per type group and operation, how many types the statements that name this
+   *  role grant (what it adds). The matrix's own index, or a line while it counts. */
   function roleContext(role) {
-    const counts = baseline.roles.some(r => r.rid === role.rid) ? matrixCounts().state : 'ready';
-    // Until the matrix has counted, one line says so instead of four empty sections.
-    const body = counts !== 'ready' ? `<p class="qt" data-counts="${counts}">${COUNT_WAIT[counts]}</p>` :
-      A.map((a, i) => `<div class="ctx-op"><div class="ctx-op-h">${a}</div>${sectionCounts(role, a, i === A.length - 1)}</div>`).join('');
-    return `<div class="cband" title="What ${esc(role.name)} can do, from the saved policies"><span class="cband-t">Can do</span></div>${body}<div class="actrow"><button type="button" class="ui-tbtn" data-command="matrix-role" data-rid="${role.rid}">${icon('matrix')}Show in matrix</button></div>`;
+    const saved = baseline.roles.some(r => r.rid === role.rid), counts = saved ? matrixCounts() : null;
+    const body = !saved ? '<p class="qt">This role is not saved yet. Save it to see what it can do.</p>' :
+      counts.state !== 'ready' ? `<p class="qt" data-counts="${counts.state}">${COUNT_WAIT[counts.state]}</p>` : canDoGrid(role, counts);
+    return `<section class="cando-sec" aria-labelledby="cando-h"><div class="cband" title="What ${esc(role.name)} adds, from the saved policies"><h2 class="cband-t" id="cando-h">Can do</h2></div>${body}</section>`;
+  }
+  const listWords = words => words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1];
+  function canDoGrid(role, counts) {
+    // What the role adds: the statements that name it, as in its first group and the
+    // "Adds …" sentence. Every user holds Everyone, so there its own and the * statements count.
+    const everyone = isEveryoneRole(role);
+    const per = Object.fromEntries(A.map(a => [a, roleBandCounts(counts.index, role.rid, a, { pending: counts.pending, own: !everyone })]));
+    const bands = per[A[0]];
+    const sentence = everyone ? `<p class="qt">Types where a statement for this role or for ${EVERY_USER} grants each operation.</p>` :
+      `<p class="qt">Types where a statement that names this role grants each operation. Inherited statements and those for ${EVERY_USER} are left out.</p>`;
+    if (A.every(a => nothingGranted(per[a]))) return `<p class="qt">No statement that names this role grants anything on a type. Inherited statements and those for ${EVERY_USER} still apply.</p>`;
+    // Statements that name no type reach every type: one sentence says that, a grid of "all" does not.
+    const full = a => per[a].every(r => r.total && r.granted === r.total && !r.unresolved && !r.pending);
+    const granted = A.filter(a => !nothingGranted(per[a]));
+    if (granted.every(full)) {
+      const from = everyone ? `Statements for this role or for ${EVERY_USER} grant` : 'Statements that name this role grant';
+      return `<p class="qt cando-all" data-ops="${granted.join(' ')}">${from} ${esc(listWords(granted))} on every type.${everyone ? '' : ` Inherited statements and those for ${EVERY_USER} are left out.`}</p>`;
+    }
+    const cell = (r, a) => {
+      const pair = `${a} on ${r.group}: ${r.granted} of ${r.total} types` + (r.unresolved ? `, ${r.unresolved} ${UNDECIDED.toLowerCase()}` : '');
+      const text = r.granted ? (r.granted === r.total && !r.unresolved ? 'all' : r.granted + (r.unresolved ? '+?' : '')) : r.unresolved || r.pending ? UNDECIDED_GLYPH : '–';
+      return `<td data-op="${a}" data-band="${esc(r.group)}" data-granted="${r.granted}" data-total="${r.total}" class="${r.granted ? '' : 'none'}" aria-label="${esc(pair)}" title="${esc(pair)}">${text}</td>`;
+    };
+    const open = A.some(a => per[a].some(r => r.unresolved || r.pending));
+    return sentence + `<table class="cando" aria-label="${esc('What ' + role.name + ' adds, types per operation')}"><thead><tr><th scope="col">Types</th>${A.map(a => `<th scope="col"><abbr title="${a}">${a[0]}</abbr></th>`).join('')}</tr></thead><tbody>${bands.map((b, i) => `<tr><th scope="row" title="${esc(b.group + ': ' + b.total + ' types')}">${esc(b.group)} <span class="n">${b.total}</span></th>${A.map(a => cell(per[a][i], a)).join('')}</tr>`).join('')}</tbody></table>` +
+      (open ? '<p class="qt">' + UNDECIDED_MEANING + '</p>' : '');
   }
   function renderContext() {
     const panel = $('#context-panel');
@@ -4098,12 +4254,17 @@ export function mountWorkspace({
     const beside = state.kind === 'policy' && state.jsonBeside && besideFits() && state.view === 'rules';
     // Below CONTEXT_DRAWER_BELOW the panel is a drawer: closed until the panel button opens it.
     const closed = innerWidth < CONTEXT_DRAWER_BELOW ? !state.contextDrawer : state.contextClosed;
-    const show = !!record && !closed && !beside;
+    const content = record && !closed && !beside ? (state.kind === 'role' ? roleContext(record) : currentPolicyTab() === 'test' && state.testOpen.has(testKey()) ? testContext() : policyContext(record)) : '';
+    // A pane with nothing but its placeholder line, or with one sentence the heading already
+    // says, is closed rather than left empty; its button then has nothing to open.
+    const html = content && !content.startsWith('<p class="qt big">') && !content.includes('class="qt cando-all"') ? content : '';
+    const show = !!html;
     panel.hidden = !show;
     $('.workspace').classList.toggle('with-context', show);
-    $('[data-command="context-panel"]')?.setAttribute('aria-expanded', String(show));
-    if (!show) { panel.innerHTML = ''; return; }
-    panel.innerHTML = state.kind === 'role' ? roleContext(record) : currentPolicyTab() === 'test' && state.testOpen.has(testKey()) ? testContext() : policyContext(record);
+    const toggle = $('[data-command="context-panel"]');
+    toggle?.setAttribute('aria-expanded', String(show));
+    if (toggle) { toggle.disabled = !!content && !html; toggle.dataset.title ??= toggle.title; toggle.title = toggle.disabled ? 'Nothing more to show here' : toggle.dataset.title; }
+    panel.innerHTML = show ? html : '';
   }
 
   // ── review: per-statement changes written as sentences ──
@@ -4128,7 +4289,7 @@ export function mountWorkspace({
     if (entry.kind === 'field') return { tag: 'Changed', where: d.r.name };
     const c = entry.change;
     return { tag: { added: 'Added', removed: 'Removed', moved: 'Moved', changed: 'Changed' }[c.type],
-      where: d.r.name + ', ' + (c.type === 'added' ? 'new statement ' + (c.afterIndex + 1) : 'statement ' + ((c.afterIndex >= 0 ? c.afterIndex : c.beforeIndex) + 1)) };
+      where: statementRef(d.r.name, c.afterIndex >= 0 ? c.afterIndex : c.beforeIndex) + (c.type === 'added' ? ' (new)' : '') };
   }
 
   function entryHTML(e, i, total, selected) {
@@ -4165,7 +4326,7 @@ export function mountWorkspace({
 
   function subjectsUI(s) {
     const tokens = Array.isArray(s.Subject) ? s.Subject : [s.Subject];
-    return `<div class="subject-chips">${tokens.filter(Boolean).map(token=>{const role=model.roles.find(r=>'role:'+r.id===token);return role?`<button type="button" class="chip role subject-link" data-command="open-role" data-rid="${role.rid}" title="Open role: ${esc(role.name)}">${icon('role')}<span class="nm">${esc(role.name)}</span><code>${esc(role.id)}</code></button>`:`<span class="chip subject-static">${icon(token==='*'?'globe':'assignment')}<span class="nm">${esc(token==='*'?'Everyone':token)}</span></span>`;}).join('')}<button type="button" class="ui-tbtn subject-edit" data-command="edit-who" aria-label="Choose who" title="Add or remove roles or Everyone">${icon('edit')}Edit</button></div>`;
+    return `<div class="subject-chips">${tokens.filter(Boolean).map(token=>{const role=model.roles.find(r=>'role:'+r.id===token);return role?`<button type="button" class="chip role subject-link" data-command="open-role" data-rid="${role.rid}" title="Open role: ${esc(role.name)}">${icon('role')}<span class="nm">${esc(role.name)}</span><code>${esc(role.id)}</code></button>`:`<span class="chip subject-static">${icon(token==='*'?'globe':'assignment')}<span class="nm">${esc(token==='*'?EVERY_USER_START:token)}</span></span>`;}).join('')}<button type="button" class="ui-tbtn subject-edit" data-command="edit-who" aria-label="Choose who" title="Add or remove roles or every user (*)">${icon('edit')}Edit</button></div>`;
   }
 
   function renderPolicy() {
@@ -4189,7 +4350,7 @@ export function mountWorkspace({
     if (state.view === 'json') {
       $('#editor').classList.add('json-workspace');
       html +=
-        `<div class="policy-toolbar json-toolbar"><span id="json-state">Entire policy</span><span class="spacer"></span><div class="json-code-actions" role="group" aria-label="Code visibility"><button type="button" class="ui-tbtn" data-command="json-collapse-rules" title="Collapse all statements">Collapse statements</button><button type="button" class="ui-tbtn" data-command="json-expand-all" title="Expand all code">Expand all</button></div>${ib('copy','copy-policy-json','Copy policy JSON')}${ib('reset','reset-json','Discard JSON edits')}${ib('sliders','format-json','Format JSON')}<button type="button" data-command="json-outline" class="ui-tbtn json-outline-toggle" aria-controls="policy-json-outline" aria-pressed="${jsonOutlineVisible}" aria-expanded="${jsonOutlineVisible}" title="${jsonOutlineVisible?'Hide':'Show'} outline">${icon('list')}Outline</button><button type="button" data-command="apply-json" class="ui-btn sm primary" title="${esc(withShortcut('Keep the JSON as an unsaved change', 'accessJson.apply'))}">${icon('valid')}${KEEP_AS_UNSAVED}</button></div><div class="json-editor-body"><div id="policy-json-editor"></div><aside id="policy-json-outline" aria-label="Policy outline" ${jsonOutlineVisible?'':'hidden'}></aside></div><div id="json-diagnostics" role="status"></div>`;
+        `<div class="policy-toolbar json-toolbar"><span id="json-state">Entire policy</span><span class="spacer"></span><div class="json-code-actions" role="group" aria-label="Code visibility"><button type="button" class="ui-tbtn" data-command="json-collapse-rules" title="Collapse all statements">Collapse statements</button><button type="button" class="ui-tbtn" data-command="json-expand-all" title="Expand all code">Expand all</button></div>${ib('copy','copy-policy-json','Copy policy JSON')}${ib('reset','reset-json','Discard JSON edits')}${ib('sliders','format-json','Format JSON')}<button type="button" data-command="json-outline" class="ui-tbtn json-outline-toggle" aria-controls="policy-json-outline" aria-pressed="${jsonOutlineVisible}" aria-expanded="${jsonOutlineVisible}" title="${jsonOutlineVisible?'Hide':'Show'} outline">${icon('list')}Outline</button><button type="button" data-command="apply-json" class="ui-btn sm ${state.raw.has(p.rid)?'primary':''}" title="${esc(withShortcut('Keep the JSON as an unsaved change', 'accessJson.apply'))}">${icon('valid')}${KEEP_AS_UNSAVED}</button></div><div class="json-editor-body"><div id="policy-json-editor"></div><aside id="policy-json-outline" aria-label="Policy outline" ${jsonOutlineVisible?'':'hidden'}></aside></div><div id="json-diagnostics" role="status"></div>`;
       $('#editor').innerHTML = html;
       return;
     }
@@ -4201,7 +4362,7 @@ export function mountWorkspace({
     const dirty = changedStatements(p), open = state.statementOpen !== false && statements.length > 0;
     const beside = state.jsonBeside && besideFits();
     let rules = `<div class="ui-band st-band"><span class="t">Statements</span><span class="n">${statements.length}</span><span class="band-note">Grants add up. Without a grant there is no access.</span><span class="spacer"></span>${statements.length?`<button type="button" class="ui-tbtn" data-command="statements-collapse" aria-pressed="${!open}">${open?'Collapse all':'Expand selected'}</button>`:''}</div>`;
-    rules += `<div class="st-list" role="list" aria-label="Statements">${statements.map((s, i) => `<div class="st-item" role="listitem">${statementRow(s, i, open && i === state.statement, dirty.has(i), statements.length)}${pbacEffect(s?.Effect) === 'Deny' ? denyNote(i, statements.length) : ''}${open && i === state.statement ? statementDetail(s, i) : ''}</div>`).join('')}</div>`;
+    rules += `<div class="st-list" role="list" aria-label="Statements">${statements.map((s, i) => `<div class="st-item" role="listitem">${statementRow(s, i, open && i === state.statement, dirty.has(i), statements.length)}${pbacEffect(s?.Effect) === 'Deny' ? denyNote(i, statements.length) : ''}${open && i === state.statement ? statementDetail(s, i, dirty.get(i)) : ''}</div>`).join('')}</div>`;
     if (!statements.length) rules += '<p class="state-note">No statements yet. With no statement this policy grants nobody anything.</p>';
     rules += `<button type="button" class="addrow" data-command="add-statement">${icon('plus')}Add statement</button>`;
     if (p.valid === false && !p.rid.startsWith('draft:')) rules += '<div class="inline-warning">' + icon('warning') + 'BMP marked this saved policy invalid.</div>';
@@ -4292,7 +4453,7 @@ export function mountWorkspace({
       // Deny is never rewritten: it is removed as a whole statement or edited as JSON.
       const effect = el.dataset.effect;
       if (effect === 'Allow' && !isPBACEffect(statement().Effect)) commit(() => statement().Effect = effect,
-        statementLabel(state.statement) + ' effect: ' + effect);
+        'Statement ' + (state.statement + 1) + ' effect: ' + effect);
       focusStatement(state.statement);
       return true;
     }
@@ -4326,8 +4487,8 @@ export function mountWorkspace({
         selectedValues: [...tokens],
         rows: [{
           rid: '*',
-          label: 'Everyone',
-          secondary: 'All users',
+          label: EVERY_USER_START,
+          secondary: 'Subject *',
           icon: 'globe',
           depth: 0
         }, ...roleChoiceRows(), ...tokens.filter(t => t !== '*' && !model.roles.some(r => 'role:' + r.id === t)).map(t => ({
@@ -4798,9 +4959,20 @@ export function mountWorkspace({
     return roleDirtyCache.owners.has(rid) ? '<span class="changed" title="Unsaved change to members, field assignments or delegations" aria-label="Unsaved change to members, field assignments or delegations">•</span>' : '';
   }
 
+  /** The open record's own mark (Unsaved next to its ID), without rebuilding the page. */
+  function syncRecordState() {
+    const head = $('#editor .record-header');
+    if (!head) return;
+    const rid = head.dataset.recordRid, unsaved = rid.startsWith('draft:') || !!dirtyMark(rid);
+    head.dataset.recordState = unsaved ? 'draft' : 'saved';
+    const mark = head.querySelector('.record-state');
+    if (mark) mark.hidden = !unsaved;
+  }
+
   function refreshDraftChrome() {
     renderToolbar();
     renderTabs();
+    syncRecordState();
     for (const row of $$('#tree [data-open]')) {
       row.querySelector('.changed')?.remove();
       row.insertAdjacentHTML('beforeend', dirtyMark(row.dataset.open));
@@ -4812,6 +4984,7 @@ export function mountWorkspace({
     const p = model.policies.find(p => p.rid === rid), hadRaw = state.raw.has(rid);
     if (text === JSON.stringify(p?.content, null, 2)) state.raw.delete(rid);
     else state.raw.set(rid, text);
+    $('[data-command="apply-json"]')?.classList.toggle('primary', state.raw.has(rid));
     // Refresh attribution once when entering/leaving a raw draft, without
     // remounting the request fields or rebuilding the trace on every keystroke.
     if (hadRaw !== state.raw.has(rid) && $('#check-result')) { $('#check-result').innerHTML = renderResult(); mountResult(); }
@@ -4827,10 +5000,16 @@ export function mountWorkspace({
       records = pendingRecordCount(differences(), drafts, ids),
       count = unsavedTotal(reviewEntries().length, drafts.length, ids.length),
       title = [unsavedCount(count) + ' in ' + records + (records === 1 ? ' record' : ' records'), ids.length ? ids.length + ' unfinished ID edits' : '', drafts.length ? drafts.length + ' × ' + JSON_EDIT_IN_PROGRESS : ''].filter(Boolean).join(' · ');
-    // The bar exists only while the draft differs from the saved copy.
-    const bar = $('#pending-review');
-    bar.hidden = !records;
-    bar.innerHTML = records ? `<span class="dirty-dot" aria-hidden="true"></span><b title="${esc(title)}">${unsavedCount(count)}</b>${!state.reviewing ? `<button type="button" class="ui-btn sm primary review-launch" data-command="review" title="${esc(withShortcut('Review and save', 'access.review'))}">Review</button>` : ''}` : '';
+    // One state mark, always: saved on the server, or a draft with its count and Review.
+    const bar = $('#pending-review'), mark = stateMark(environment.name, records ? count : 0);
+    bar.hidden = false;
+    bar.dataset.state = mark.state;
+    bar.innerHTML = records ? `<span class="dirty-dot" aria-hidden="true"></span><b title="${esc(title)}">${esc(mark.text)}</b>${!state.reviewing ? `<button type="button" class="ui-btn sm primary review-launch" data-command="review" title="${esc(withShortcut('Review and save', 'access.review'))}">Review</button>` : ''}` :
+      `<span class="saved-mark" title="${esc('Nothing here differs from the saved policies on ' + environment.name)}">${icon('valid')}${esc(mark.text)}</span>`;
+    // The status bar says the same in one sentence; a tool reads the state from the root.
+    $('#saved-scope').textContent = statusSentence(environment.name, new Date(snapshot.loadedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), records ? count : 0);
+    $('.workspace').dataset.workspaceState = mark.state;
+    $('#editor').dataset.workspaceState = mark.state;
   }
 
   function idDraftRows(rows = unfinishedIdEdits(model, state.idDraft)) {
@@ -4843,7 +5022,7 @@ export function mountWorkspace({
     if (cmd === 'finish-id-draft') {
       $('#dialog').close();
       openRecord(el.dataset.kind, el.dataset.rid);
-      $('#business-id')?.focus();
+      editId();
       return true;
     }
     if (cmd === 'cancel-id-draft') {
@@ -4994,18 +5173,10 @@ export function mountWorkspace({
       });
   }
 
-  /** Long names are cut in the middle: the start shrinks first, so the tail
-   *  that tells similar names apart stays visible ("... - Maintain (by
-   *  Organization Manager)"). The cut goes after the last " - ", otherwise
-   *  before the last words (about 22 characters). The full name is in the
-   *  row's title and tooltip. */
+  /** A long name is cut once, at its end (a policy name first wraps to a second line);
+   *  the full name and ID are in the row's title and tooltip. */
   function treeName(name) {
-    const text = String(name ?? '');
-    if (text.length < 24) return `<span class="tree-name"><span class="tree-name-start">${highlighted(text)}</span></span>`;
-    const dash = text.lastIndexOf(' - ');
-    let cut = dash > 0 ? dash + 3 : text.indexOf(' ', text.length - 22);
-    if (cut <= 0) cut = text.lastIndexOf(' ') > 0 ? text.lastIndexOf(' ') : text.length - 12;
-    return `<span class="tree-name"><span class="tree-name-start">${highlighted(text.slice(0, cut))}</span><span class="tree-name-end">${highlighted(text.slice(cut))}</span></span>`;
+    return `<span class="tree-name">${highlighted(String(name ?? ''))}</span>`;
   }
 
   function treeKeyboard(e) {

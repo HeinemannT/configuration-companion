@@ -54,6 +54,9 @@ const LOAD_BEARING: Array<{ file: string; selector: string; must: string[] }> = 
   // The command bar may overflow at narrow BMP widths, but this chip must retain its intrinsic
   // width. Otherwise its badge paints outside the shrunken flex box and overlaps the edit target.
   { file: 'src/content-blueprint.css', selector: '#crev-blueprint-layer .bp-page-chip', must: ['flex:0 0 auto'] },
+  // Code Search's summary row is display:flex; without this an empty row hidden by the
+  // script still takes 36 px above Recent searches.
+  { file: 'src/codesearch/codesearch.css', selector: '.cs-sum[hidden]', must: ['display: none'] },
 ];
 
 function read(p: string): string {

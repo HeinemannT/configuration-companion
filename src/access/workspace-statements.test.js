@@ -36,7 +36,10 @@ it('shows statements one per line, expands one in place, and reorders, duplicate
   await click('[data-view="rules"]');
   expect($$('.st-main')).toHaveLength(2);
   expect($$('.st-main')[0].textContent).toContain('Allow');
-  expect($$('.st-main')[0].getAttribute('aria-label')).toBe('Statement 1: Risk review may Read objects of type: CeRiskAssessment, when 1 more condition holds.');
+  expect($$('.st-main')[0].getAttribute('aria-label')).toBe('#1: Risk review may Read objects of type: CeRiskAssessment, when 1 more condition holds.');
+  // C R U D in the shared notation: one labelled slot per operation, a plain letter when granted for some objects.
+  expect([...$$('.st-main')[0].querySelectorAll('.ops .crud-slot')].map(s => s.getAttribute('aria-label'))).toEqual(['Create: not granted', 'Read: granted', 'Update: not granted', 'Delete: not granted']);
+  expect($$('.st-main')[0].querySelector('.ops').textContent).toBe('– R – –');
   expect($$('.xp')).toHaveLength(1);
   expect($('.ui-band.st-band').textContent).toContain('Without a grant there is no access.');
   expect($('.ui-band.st-band').textContent).not.toContain('Deny');
@@ -66,8 +69,11 @@ it('never offers Deny for a new statement and removes a stored Deny as an ordina
   await click('[data-view="rules"]');
   await click('[data-command="add-statement"]');
   expect(stored().policies[0].content.Statement[2].Effect).toBe('Allow');
-  // Allow is the only effect: plain text, no one-option selector and no Deny anywhere.
-  expect($('#st-detail .effect-value').textContent).toBe('Allow');
+  // Allow is the only effect: the summary row says it, the open statement has no Effect row,
+  // no one-option selector and no Deny anywhere.
+  expect($('.st.sel .eff').textContent).toBe('Allow');
+  expect($('#st-detail .effect-value')).toBeNull();
+  expect($('#st-detail #xr-effect')).toBeNull();
   expect($('#st-detail [data-command="rule-effect"], #st-detail .rule-effect, #st-detail select')).toBeNull();
   expect($('[data-effect="Deny"]')).toBeNull();
   expect($('#st-detail').textContent).not.toContain('Deny');

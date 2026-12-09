@@ -194,8 +194,10 @@ export type CacheMessage =
   // path, outermost first; when the object is not shown the page is switched
   // to them first. `tab` names the tab that holds it, `switched` says the
   // page was switched, `why` says why nothing was ringed (lib/locate-plan.ts).
-  | { type: 'LOCATE_ON_PAGE'; rids: string[]; tabs?: import('./locate-plan').LocateTab[] }
-  | { type: 'LOCATE_RESULT'; rid: string; found: string | null; tab?: string; switched?: boolean; why?: import('./locate-plan').LocateWhy }
+  // `req` is the panel's request id, echoed in the result so the panel can
+  // drop the answer to an older click on the same row.
+  | { type: 'LOCATE_ON_PAGE'; rids: string[]; tabs?: import('./locate-plan').LocateTab[]; req?: number }
+  | { type: 'LOCATE_RESULT'; rid: string; req?: number; found: string | null; tab?: string; switched?: boolean; why?: import('./locate-plan').LocateWhy }
   | { type: 'CLEAR_CACHE' }
   // Reset everything except user-facing preferences (favorites, settings).
   // Use this when the extension is in a bad state and you want a clean slate

@@ -31,7 +31,7 @@ it('adds a statement for the role to a chosen policy, opens it there, and lists 
   expect($('[data-command="new-policy-for-role"]')).toBeNull();
   expect($('[data-role-section="what"] [data-command="add-statement-for-role"]').textContent).toBe('Add statement');
   await click('[data-command="add-statement-for-role"]');
-  expect($$('#picker .picker-group').map(g => g.textContent)).toEqual(['Naming this role', 'All policies', 'New']);
+  expect($$('#picker .picker-group').map(g => g.textContent)).toEqual(['Policies that name this role', 'All policies', 'New']);
   expect(options($$)).toEqual(['Risk review access', 'Shared reading', 'New policy…']);
   $$('#picker .picker-option')[1].click(); await tick();
 
@@ -43,12 +43,12 @@ it('adds a statement for the role to a chosen policy, opens it there, and lists 
   expect($('.st.sel').dataset.statementRow).toBe('1');
   expect($('.subject-chips').textContent).toContain('Risk review');
 
-  // Back on the role page the statement is listed under Naming this role, marked unsaved.
+  // Back on the role page the statement is listed under Statements that name this role, marked unsaved.
   window.dispatchEvent(new window.PopStateEvent('popstate', { state: roleRoute })); await tick();
   const row = $$('.gt-st').find(r => r.dataset.grantRow === '9000000000000000005:1');
   expect(row.dataset.grantOf).toBe('own');
   expect(row.querySelector('.gt-unsaved')).not.toBeNull();
-  expect($$('.gt-group .gt-title')[0].textContent).toBe('Naming this role');
+  expect($$('.gt-group .gt-title')[0].textContent).toBe('Statements that name this role');
 });
 
 it('says the new statement grants nothing yet in its summary line, Reads as and the review', async () => {
@@ -59,7 +59,11 @@ it('says the new statement grants nothing yet in its summary line, Reads as and 
   const row = $('.st.sel .st-main');
   expect(row.querySelector('.res').textContent).toBe('Grants nothing yet: no action is ticked.');
   expect(row.querySelector('.ops')).toBeNull();
-  expect($('#context-panel .qt.big').textContent).toBe('Grants nothing yet: no action is ticked.');
+  // Below 1240 px the details pane is a drawer: open it.
+  await click('.context-toggle[data-command="context-panel"]');
+  // Reads as describes the draft, and says so while the policy has unsaved changes.
+  expect($('#context-panel .qt.big').textContent).toBe('Draft: Grants nothing yet: no action is ticked.');
+  expect($('#context-panel .qt.big .draft-prefix').textContent).toBe('Draft:');
   await click('[data-command="review"]');
   const can = $$('.rv .rv-delta').find(d => d.dataset.part === 'Can');
   expect(can.querySelector('.rv-v').textContent).toBe('Grants nothing yetno action is ticked');

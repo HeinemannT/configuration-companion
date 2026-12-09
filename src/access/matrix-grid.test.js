@@ -1,7 +1,8 @@
 /* global performance, console */
 import { describe, expect, it } from 'vitest';
 import { createMatrixIndex } from './matrix-model';
-import { transposeMatrix, matrixGridState, orderRoles, roleBandCounts, nothingGranted, unresolvedWords, selectionVisible, cellMark, cellMarks, lensMark, countText, countWords, cellWhy, rowOffsets, visibleRange, KINDS, kindWords, cellKinds, cellInherited, MARKS } from './matrix-grid.js';
+import { transposeMatrix, matrixGridState, orderRoles, roleBandCounts, nothingGranted, unresolvedWords, selectionVisible, cellMark, cellMarks, lensMark, countText, countWords, cellWhy, rowOffsets, visibleRange, KINDS, kindWords, cellKinds, cellInherited, MARKS,
+  typeName, splitTypeId, typeMatches, viewMark, namedMark, cellOrigin, originWords, everyUserHas, bandLabel, bandCountText, emptyMessage, whyGroups, rolesTitle, rolesForType } from './matrix-grid.js';
 
 const classes = { Organisation: [], Scorecard: [], CeRisk: [], CeRiskAssessment: [], CeIssue: [], TableView: [], Note: [] };
 const type = (...types) => ({ Condition: { Left: 'resource.type', Comparison: types.length === 1 ? '=' : 'ContainsAny', Right: types.length === 1 ? types[0] : types } });
@@ -38,7 +39,7 @@ describe('transposed matrix', () => {
   });
 
   it('keeps the letter for a known condition, with its kind, and leaves "?" for what could not be read', () => {
-    // HasAccessTo is a known kind of condition: the letter is kept, under a condition of kind "related".
+    // HasAccessTo is a known kind of condition: the letter is kept, granted for objects of kind "related".
     expect(cellMarks(index, '3', 'CeIssue').Read).toBe('conditional');
     expect(cellKinds(index, '3', 'CeIssue', 'Read')).toEqual(['related']);
     expect(cellKinds(index, '2', 'CeRisk', 'Update')).toEqual(['some']);
@@ -96,7 +97,7 @@ describe('transposed matrix', () => {
     expect(why.map(w => w.mark)).toEqual(['none', 'inherited', 'conditional', 'none']);
     expect(why[1].rules.map(r => [r.rule.index, r.label])).toEqual([[0, 'inherited via Risk management']]);
     expect(why[2].rules.map(r => [r.rule.index, r.label, r.conditional])).toEqual([[1, 'names this role', true]]);
-    expect(cellWhy(index, '2', 'Organisation')[1].rules[0].label).toBe('inherited via Everyone (*)');
+    expect(cellWhy(index, '2', 'Organisation')[1].rules[0].label).toBe('inherited via every user (*)');
   });
 
   it('computes virtual rows', () => {
@@ -139,7 +140,7 @@ describe('kinds of condition', () => {
     expect(kindWords(['own', 'related'])).toBe('own objects, through a related object');
     expect(kindWords([])).toBe('');
     expect(kindWords(undefined)).toBe('');
-    expect(MARKS.conditional.word).toBe('Under a condition');
+    expect(MARKS.conditional.word).toBe('Granted');
     expect(MARKS.unresolved.word).toBe('Unknown');
   });
 });
@@ -195,6 +196,132 @@ describe('statements that name no type', () => {
   it('list only those statements in the row\'s detail', () => {
     expect(index.cell('2', '*').rules.map(r => r.key)).toEqual(['10:0']);
     expect(index.cell('2', 'CeRisk').rules.map(r => r.key).sort()).toEqual(['10:0', '11:0']);
+  });
+});
+
+describe('one rule for rows, counts and messages', () => {
+  // Every user (*) can Update any type through a related object; only the owner's statement names CeRisk.
+  const policy = (rid, statements) => ({ rid, id: 'p' + rid, name: 'P' + rid, enabled: true, content: { Version: '1', Statement: statements } });
+  const model = {
+    roles: [{ rid: '1', id: 'viewer', name: 'Viewer', parent: '' }, { rid: '2', id: 'manager', name: 'Manager', parent: '1' }, { rid: '3', id: 'everyone', name: 'Everyone', parent: '' }],
+    policies: [
+      policy('10', [{ Effect: 'Allow', Subject: '*', Action: ['Update'], Resource: { HasAccessTo: { Reference: 'resource.parent' } } }]),
+      policy('11', [{ Effect: 'Allow', Subject: ['role:manager'], Action: ['Update'], Resource: type('CeRisk') }]),
+      policy('12', [{ Effect: 'Allow', Subject: ['role:viewer'], Action: ['Read'], Resource: type('CeRisk', 'CeIssue') }]),
+    ],
+  };
+  const idx = createMatrixIndex(model, { CeRisk: {}, CeIssue: {}, CeRiskAssessment: {} }, {}, metadata(['CeRisk', 'CeIssue', 'CeRiskAssessment']));
+  const counts = (grid, rid) => grid.bands.find(b => b.group === 'Enterprise objects').counts.get(rid);
+
+  it('counts what the rows show: named types with the filter, every shown grant without it', () => {
+    const named = transposeMatrix(idx, { ...matrixGridState(), lens: 'Update', role: '2', typeQ: 'risk' });
+    expect(named.rows.filter(r => r.kind === 'type').map(r => r.id)).toEqual(['*', 'CeRisk']);
+    expect(named.bands[0]).toMatchObject({ shown: 1, total: 2, filtered: true });
+    expect(counts(named, '2')).toMatchObject({ text: '1 of 2', sentence: 'Enterprise objects: 1 of 2 types' });
+    expect(bandLabel(named.bands[0])).toBe('1 of 2 matching types shown');
+    const every = transposeMatrix(idx, { ...matrixGridState(), lens: 'Update', role: '2', typeQ: 'risk', hideEmpty: false });
+    expect(counts(every, '2')).toMatchObject({ text: '2 of 2', conditional: 1, sentence: 'Enterprise objects: 2 of 2 types' });
+    expect(bandCountText(counts(every, '2'))).toBe('all');
+    expect(bandCountText(counts(named, '2'))).toBe('1 of 2');
+    const viewer = transposeMatrix(idx, { ...matrixGridState(), lens: 'Update', role: '1', hideEmpty: false });
+    expect(counts(viewer, '1').sentence).toBe('Enterprise objects: 3 of 3 types');
+  });
+
+  it('says "no type matches" apart from "no statement names a matching type"', () => {
+    const none = transposeMatrix(idx, { ...matrixGridState(), typeQ: 'zebra' });
+    expect(emptyMessage(none, { ...matrixGridState(), typeQ: 'zebra' })).toEqual({ text: "No type matches 'zebra'." });
+    const s = { ...matrixGridState(), lens: 'Update', role: '1', typeQ: 'issue' };
+    expect(emptyMessage(transposeMatrix(idx, s), s)).toEqual({ text: 'No statement names a matching type for this role under Update. Statements on any type still apply.', showAll: 'Show all matching types' });
+    const all = { ...matrixGridState(), lens: 'Delete', role: '1' };
+    expect(emptyMessage(transposeMatrix(idx, all), all)).toEqual({ text: 'No statement names a type for this role under Delete.', showAll: 'Show all types' });
+    expect(emptyMessage(transposeMatrix(idx, { ...s, hideEmpty: false }), { ...s, hideEmpty: false })).toBeNull();
+    expect(emptyMessage(transposeMatrix(idx, { ...s, roleQ: 'nobody', role: '' }), { ...s, roleQ: 'nobody', role: '' })).toEqual({ text: 'No role matches the filter.' });
+  });
+
+  it('leaves every user (*) out of cells, counts and the named filter when asked', () => {
+    expect(viewMark(idx, '1', 'CeIssue', 'Update')).toBe('conditional');
+    expect(viewMark(idx, '1', 'CeIssue', 'Update', false)).toBe('none');
+    expect(viewMark(idx, '2', 'CeRisk', 'Read', false)).toBe('granted');
+    expect(namedMark(idx, '1', 'CeRisk', 'Read', false)).toBe('granted');
+    const off = transposeMatrix(idx, { ...matrixGridState(), lens: 'Update', role: '1', hideEmpty: false, everyUser: false });
+    expect(counts(off, '1').text).toBe('0 of 3');
+    // The Any type row stays, so the toggle does not move the grid.
+    expect(off.rows[0]).toMatchObject({ id: '*', any: true });
+  });
+
+  it('names where a grant comes from, and draws it grey exactly when every user (*) has it too', () => {
+    // Manager updates CeRisk on all objects; every user only through a related object: more than every user.
+    expect(cellOrigin(idx, '2', 'CeRisk', 'Update')).toEqual({ via: 'own', shared: false, everyone: false, secondary: false });
+    // Read comes from the parent role, and every user has no Read: dark, though inherited.
+    expect(cellOrigin(idx, '2', 'CeRisk', 'Read')).toMatchObject({ via: 'parent', role: { id: 'viewer' }, secondary: false });
+    expect(cellOrigin(idx, '1', 'CeIssue', 'Update')).toEqual({ via: 'everyone', shared: true, everyone: false, secondary: true });
+    // The Everyone role's grants are what every user has: grey too.
+    expect(cellOrigin(idx, '3', 'CeIssue', 'Update')).toEqual({ via: 'everyone', shared: true, everyone: true, secondary: true });
+    // With every user (*) left out nothing is grey.
+    expect(cellOrigin(idx, '3', 'CeIssue', 'Update', false)).toBeNull();
+    expect(cellOrigin(idx, '2', 'CeRisk', 'Read', false)).toMatchObject({ secondary: false });
+    expect(cellOrigin(idx, '1', 'CeIssue', 'Delete')).toBeNull();
+    expect(originWords(cellOrigin(idx, '2', 'CeRisk', 'Read'))).toBe('inherited from Viewer');
+    expect(originWords({ via: 'everyone' })).toBe('from every user (*)');
+    expect(originWords({ via: 'own' })).toBe('from this role');
+    expect(originWords({ via: 'own', shared: true })).toBe('from this role, every user (*) has it too');
+    expect(originWords({ via: 'parent', role: { name: 'Viewer' }, shared: true })).toBe('inherited from Viewer, every user (*) has it too');
+    expect(originWords({ via: 'own', shared: true, everyone: true })).toBe('from this role');
+  });
+
+  it('knows what every user (*) has: the Everyone role row, or the statements for every user alone', () => {
+    expect(idx.everyUser('CeRisk')).toMatchObject({ actions: ['Update'], conditionalActions: ['Update'] });
+    expect(everyUserHas(idx, 'CeRisk', 'Update', 'conditional')).toBe(true);
+    expect(everyUserHas(idx, 'CeRisk', 'Update', 'granted')).toBe(false);
+    expect(everyUserHas(idx, 'CeRisk', 'Read', 'granted')).toBe(false);
+    expect(everyUserHas(idx, 'CeRisk', 'Update', 'conditional', false)).toBe(false);
+    expect(everyUserHas(idx, 'CeRisk', 'Update', 'none')).toBe(false);
+    const noEveryone = createMatrixIndex({ ...model, roles: model.roles.filter(r => r.id !== 'everyone') }, { CeRisk: {}, CeIssue: {} }, {}, metadata(['CeRisk', 'CeIssue']));
+    expect(noEveryone.everyUser('CeIssue')).toMatchObject({ actions: ['Update'], conditionalActions: ['Update'] });
+    expect(cellOrigin(noEveryone, '1', 'CeIssue', 'Update')).toMatchObject({ via: 'everyone', secondary: true });
+  });
+
+  it('names the grandparent whose statement grants only when read for this role, not the nearest parent', () => {
+    const roles = [{ rid: 'a', id: 'top', name: 'Top', parent: '' }, { rid: 'b', id: 'mid', name: 'Mid', parent: 'a' }, { rid: 'c', id: 'low', name: 'Low', parent: 'b' }];
+    const empty = { actions: [], conditionalActions: [], unresolvedActions: [] };
+    const fake = { roles, own: () => empty, summary: () => ({ ...empty, actions: ['Create'] }), added: () => ({ ...empty, actions: ['Create'] }),
+      cell: () => ({ rules: [{ actions: ['Create'], statement: { Subject: ['role:top'] } }] }) };
+    expect(cellOrigin(fake, 'c', 'T', 'Create')).toMatchObject({ via: 'parent', role: { id: 'top' } });
+  });
+
+  it('groups a cell\'s statements by origin, every user (*) last and closed', () => {
+    const update = cellWhy(idx, '2', 'CeRisk').find(w => w.action === 'Update');
+    expect(whyGroups(update.rules, idx.roles, '2').map(g => [g.title, g.rules.map(r => r.rule.key), g.open])).toEqual([['This role', ['11:0'], true], ['Every user (*)', ['10:0'], false]]);
+    const read = cellWhy(idx, '2', 'CeRisk').find(w => w.action === 'Read');
+    expect(whyGroups(read.rules, idx.roles, '2').map(g => g.title)).toEqual(['From Viewer']);
+    // On the Everyone role the group is open.
+    const everyone = cellWhy(idx, '3', 'CeRisk').find(w => w.action === 'Update');
+    expect(whyGroups(everyone.rules, idx.roles, '3')[0]).toMatchObject({ via: 'everyone', open: true });
+  });
+
+  it('lists the roles that can use a type, by shape', () => {
+    expect(rolesTitle('Update', 'CE Risk Assessment')).toBe('Roles that can update CE Risk Assessment');
+    const roles = rolesForType(idx, 'CeRisk', 'Update');
+    expect(roles.all.map(e => [e.role.id, e.origin.via])).toEqual([['manager', 'own']]);
+    expect(roles.condition.map(e => [e.role.id, e.origin.via, e.kinds])).toEqual([['everyone', 'everyone', ['related']], ['viewer', 'everyone', ['related']]]);
+    expect(rolesForType(idx, 'CeRisk', 'Update', false).condition).toEqual([]);
+  });
+});
+
+describe('type names and search', () => {
+  it('shows BMP\'s name when known, else the ID, and finds a type by ID, name or the ID split at capitals', () => {
+    expect(typeName('CeRiskAssessment', { CeRiskAssessment: 'CE Risk Assessment' })).toBe('CE Risk Assessment');
+    expect(typeName('CeIssue', {})).toBe('CeIssue');
+    expect(typeName('*')).toBe('Any type');
+    expect(splitTypeId('CeRiskAssessment')).toBe('Ce Risk Assessment');
+    expect(splitTypeId('CeDPIA')).toBe('Ce DPIA');
+    expect(typeMatches('CeRiskAssessment', '', 'CE Risk Assessment')).toBe(true);
+    expect(typeMatches('CeRiskAssessment', '', 'risk  assess')).toBe(true);
+    expect(typeMatches('CeRiskAssessment', 'Enterprise risk review', 'risk review')).toBe(true);
+    expect(typeMatches('CeIssue', '', 'risk')).toBe(false);
+    expect(typeMatches('CeIssue', '', '  ')).toBe(true);
+    const grid = transposeMatrix(index, { ...matrixGridState(), hideEmpty: false, typeQ: 'register' }, { names: { CeRisk: 'Risk register' } });
+    expect(grid.rows.filter(r => r.kind === 'type' && !r.any).map(r => r.id)).toEqual(['CeRisk']);
   });
 });
 

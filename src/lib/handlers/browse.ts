@@ -332,11 +332,13 @@ register('BROWSE_RESOLVE', async (msg, respond, meta) => {
 register('LOCATE_ON_PAGE', async (msg, respond, meta) => {
   const rids = (Array.isArray(msg.rids) ? msg.rids : []).filter(r => typeof r === 'string' && isRidShaped(r)).slice(0, 12);
   const first = rids[0] ?? '';
+  // The panel's request id goes back with the answer (an older click's answer is dropped there).
+  const req = typeof msg.req === 'number' && Number.isSafeInteger(msg.req) ? { req: msg.req } : {};
   const tabId = meta.senderTabId ?? (meta.panelWindowId != null
     ? (await chrome.tabs.query({ active: true, windowId: meta.panelWindowId }))[0]?.id
     : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.id);
-  if (!rids.length) { respond({ type: 'LOCATE_RESULT', rid: first, found: null, why: 'not-shown' }); return; }
-  if (tabId == null) { respond({ type: 'LOCATE_RESULT', rid: first, found: null, why: 'no-page' }); return; }
+  if (!rids.length) { respond({ type: 'LOCATE_RESULT', rid: first, ...req, found: null, why: 'not-shown' }); return; }
+  if (tabId == null) { respond({ type: 'LOCATE_RESULT', rid: first, ...req, found: null, why: 'no-page' }); return; }
   const tabs = cleanLocateTabs(msg.tabs, isRidShaped);
   try {
     // The page may switch its tab and wait for the object (about 3 s at most).
@@ -350,9 +352,9 @@ register('LOCATE_ON_PAGE', async (msg, respond, meta) => {
       const fromLayout = await layoutTabs(read, rids).catch(() => [] as LocateTab[]);
       if (fromLayout.length) answer = cleanLocateAnswer(await chrome.tabs.sendMessage(tabId, { type: 'LOCATE_ON_PAGE', rids, tabs: fromLayout }));
     }
-    respond({ type: 'LOCATE_RESULT', rid: first, ...answer });
+    respond({ type: 'LOCATE_RESULT', rid: first, ...req, ...answer });
   } catch {
     // No content script answers: the tab in front is not a BMP page with Companion on it.
-    respond({ type: 'LOCATE_RESULT', rid: first, found: null, why: 'no-page' });
+    respond({ type: 'LOCATE_RESULT', rid: first, ...req, found: null, why: 'no-page' });
   }
 });

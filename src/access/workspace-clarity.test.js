@@ -99,9 +99,9 @@ it('keeps reference browsing atomic, list identities visible, and effect/test st
 
   await click('[data-command="check"]');
   expect($('.test-saved-scope').textContent).toBe('Saved policies on Interaction QA');
-  expect($('.test-seed').textContent).toBe('Inputs from statement 1');
+  expect($('.test-seed').textContent).toBe('Inputs from #1');
   await click('[data-command="test-action"][data-action-value="Update"]');
-  expect($('.test-seed').textContent).toBe('Statement 1 · custom inputs');
+  expect($('.test-seed').textContent).toBe('#1 · custom inputs');
   await click('[data-command="test-action"][data-action-value="Read"]');
   await click('[data-command="choose-object"]');
   const query = $('#picker-query'); query.value = 'risk'; query.dispatchEvent(new Event('input', { bubbles: true }));
@@ -116,7 +116,8 @@ it('keeps reference browsing atomic, list identities visible, and effect/test st
   expect(saved.model.policies[0].content.Statement[0].Action).toEqual(['Read', 'Delete']);
   await click('[data-command="check"]'); // back to the Test tab
   expect($('.test-draft-note').textContent).toContain('1 unsaved change is not included.');
-  expect($('.result-stale').textContent).toContain('run again');
+  expect($('.result-stale').textContent).toBe('Inputs or saved policies changed since this test ran. Run the test again.');
+  expect($('.result-stale').getAttribute('role')).toBe('note');
   expect($('.object-picker strong').textContent).toBe(object.name);
   await click('[data-command="undo"]'); await workspace.flush();
   expect(saved.model.policies[0].content.Statement[0].Action).toEqual(['Read']);
@@ -128,7 +129,7 @@ it('keeps reference browsing atomic, list identities visible, and effect/test st
   await click('[data-command="select-statement"][data-index="1"]');
   expect($('.st.sel').textContent).toContain('Deny');
   await click('[data-command="check"]');
-  expect($('.test-seed').textContent).toBe('Inputs from statement 2');
+  expect($('.test-seed').textContent).toBe('Inputs from #2');
   expect($('.result-line')).toBeNull();
   expect($('[data-command="prepare-check"]').disabled).toBe(true);
   expect(api.mock.calls.filter(([request]) => request.operation === 'trace')).toHaveLength(1);

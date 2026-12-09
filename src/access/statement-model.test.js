@@ -34,7 +34,7 @@ describe('statement summaries', () => {
 
   it('treats Everyone and Deny truthfully in the sentence', () => {
     expect(statementSentence({ Effect: 'Deny', Subject: '*', Action: ['Delete'], Resource: { All: [typeCondition('CeRiskAssessment')] } }))
-      .toBe('Deny Everyone Delete on objects of type: CeRiskAssessment. The server ignores this statement. Deny grants nothing and blocks nothing.');
+      .toBe('Deny every user (*) Delete on objects of type: CeRiskAssessment. The server ignores this statement. Deny grants nothing and blocks nothing.');
     expect(statementSentence({ Effect: 'Allow', Subject: ['role:risk_owner'], Action: ['Read', 'Update'], Resource: { All: [typeCondition('CeRisk')] } }, roles))
       .toBe('Risk owner may Read and Update objects of type: CeRisk.');
   });
@@ -61,9 +61,9 @@ describe('reads as', () => {
   it('names the types once and then only the remaining conditions', () => {
     const s = { Effect: 'Allow', Subject: '*', Action: ['Read'], Resource: { All: [typeCondition('ListPropertySetItem:type_risk', 'ListPropertySetItem:type_issue'),
       { Condition: { Left: 'resource.status', Comparison: '!=', Right: 'Retired' } }] } };
-    expect(readsAs(s)).toBe('Everyone may Read objects of type: type_risk or type_issue, when status is not Retired.');
-    expect(readsAs({ ...s, Resource: { All: [typeCondition('CeRisk')] } })).toBe('Everyone may Read objects of type: CeRisk.');
-    expect(readsAs({ ...s, Resource: { Condition: { Left: 'resource.model', Comparison: '!=', Right: 'DEFAULTS' } } })).toBe('Everyone may Read all objects, when model is not DEFAULTS.');
+    expect(readsAs(s)).toBe('Every user (*) may Read objects of type: type_risk or type_issue, when status is not Retired.');
+    expect(readsAs({ ...s, Resource: { All: [typeCondition('CeRisk')] } })).toBe('Every user (*) may Read objects of type: CeRisk.');
+    expect(readsAs({ ...s, Resource: { Condition: { Left: 'resource.model', Comparison: '!=', Right: 'DEFAULTS' } } })).toBe('Every user (*) may Read all objects, when model is not DEFAULTS.');
   });
 });
 describe('statements that grant nothing', () => {

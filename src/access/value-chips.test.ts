@@ -73,9 +73,26 @@ it('marks nothing while the list is unknown, empty or still loading, and re-eval
 it('never marks class names in a type condition: the type catalogue is not every class the server accepts', () => {
   // Policy "Forms and Surveys Management": platform classes outside root.classConfig's children.
   const values = ['ReportFormEnrollment', 'AnsweredReportFormEnrollment', 'Enrollment', 'ReportForms', 'TaskFormEnrollment', 'ReportFormMappingConfig', 'CeRiskAssessment'];
-  expect(chipsOf({ values, left: 'new.type', types: ['CeRiskAssessment', 'CeIssue', 'Organisation'] })).toEqual(values.map(v => [v, null]));
+  expect(chipsOf({ values, left: 'new.type', types: ['CeRiskAssessment', 'CeIssue', 'Organisation'], expanded: true })).toEqual(values.map(v => [v, null]));
   // Also while the catalogue is empty (not loaded).
-  expect(chipsOf({ values, left: 'resource.type', types: [] })).toEqual(values.map(v => [v, null]));
+  expect(chipsOf({ values, left: 'resource.type', types: [], expanded: true })).toEqual(values.map(v => [v, null]));
+});
+
+it('shows six values of a long list and "+N more" with the rest on hover, all once opened', () => {
+  const values = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  const closed = render(conditionChipsHtml({ values, left: 'resource.code', saved: [], attrs: `data-path='["All",0]'`, path: '[]', fieldName: 'Code' }));
+  expect([...closed.querySelectorAll('.chip.val .nm')].map(c => c.textContent)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+  const more = closed.querySelector<HTMLElement>('[data-command="values-more"]')!;
+  expect(more.textContent).toBe('+2 more');
+  expect(more.title).toBe('g, h');
+  expect(more.dataset.path).toBe('["All",0]');
+  // A removed chip keeps its own index into the stored list.
+  expect(closed.querySelectorAll('.chip-rm')[5].getAttribute('data-index')).toBe('5');
+  const open = render(conditionChipsHtml({ values, left: 'resource.code', saved: [], attrs: '', path: '[]', fieldName: 'Code', expanded: true }));
+  expect(open.querySelectorAll('.chip.val')).toHaveLength(8);
+  expect(open.querySelector('[data-command="values-more"]')).toBeNull();
+  // Six or fewer never get the control.
+  expect(render(conditionChipsHtml({ values: values.slice(0, 6), left: 'resource.code', saved: [], attrs: '', path: '[]', fieldName: 'Code' })).querySelector('[data-command="values-more"]')).toBeNull();
 });
 
 it('compares exact stored tokens, as the server does: a case or prefix variant is not a list item', () => {

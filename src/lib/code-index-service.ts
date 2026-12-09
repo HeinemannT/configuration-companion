@@ -37,7 +37,7 @@ import { applySavedCode, CopyIncompleteError, estimateCopy, syncCopy, type CopyE
 import { sendFireForget } from './messaging';
 import { errorMessage, log } from './logger';
 import type { CodeCopyProblem, CodeIndexStatus } from './messages';
-import { GOVERNOR, type LoadGovernor } from './load-governor';
+import { GOVERNOR, type LoadGovernor, type WaitLane } from './load-governor';
 
 interface EnvState {
   sync: Promise<void> | null;
@@ -57,6 +57,10 @@ interface EnvState {
   /** The load governor of the server the running sync posts to: its waits
    *  are shown while they last. */
   governor?: LoadGovernor;
+  /** The lane the running sync's posts wait in: a first build is background
+   *  work the user asked for, a Refresh of a built copy low-priority user
+   *  work (code-copy syncCopy). Only that lane's wait is the sync's. */
+  lane?: WaitLane;
 }
 
 const states = new Map<string, EnvState>();
@@ -113,10 +117,11 @@ function notCovered(meta: CodeIndexMeta | null): string[] {
   return out;
 }
 
-/** What the governor holds the running sync back for, now (null: nothing). */
-function waitOf(s: EnvState, now = Date.now()): CodeIndexStatus['wait'] | null {
+/** What the governor holds the running sync back for, now (null: nothing):
+ *  the wait of the sync's own lane, not another request's. Exported for tests. */
+export function waitOf(s: Pick<EnvState, 'sync' | 'governor' | 'lane'>, now = Date.now()): CodeIndexStatus['wait'] | null {
   if (!s.sync || !s.governor) return null;
-  const st = s.governor.state();
+  const st = s.governor.state(s.lane ?? 'asked');
   if (st.state === 'waiting' && st.waitMs >= 1_000) return { kind: 'budget', until: now + st.waitMs };
   if (st.state === 'slow') return { kind: 'slow', until: st.until };
   return null;
@@ -306,6 +311,9 @@ export async function startIndexSync(force = false, user = force, roots?: readon
   // the context path; an index of the older builder is refreshed as it was
   // until the user refreshes or rebuilds it.
   const asCopy = !!client.executeEcPairs && (!meta || !!meta.copy || force || !meta.builtAt);
+  // syncCopy refreshes a built copy as low user work; everything else here
+  // (a first build, the older builder) is background work the user asked for.
+  s.lane = asCopy && meta?.copy && meta.builtAt ? 'low' : 'asked';
   s.sync = (async () => {
     try {
       const res = asCopy ? await runCopy(ctx, controller.signal, onProgress) : await syncCodeIndex(client, codeIndexStore(), env, {

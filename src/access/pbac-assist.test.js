@@ -29,7 +29,7 @@ it('infers metadata from the matching branch and never borrows resource types fo
 it('folds policy statements with native actions and locates errors inside a collapsed rule',()=>{
   const value={Version:'1.0',Statement:[{description:'Review access',Subject:'*',Effect:'Allow',Action:['Read'],Resource:{Condition:{Left:'resource.type',Comparison:'contains any',Right:['CeTask']}}}]};
   const text=JSON.stringify(value,null,2),analysis=analyzePBAC(text),fold=policyFolds(text,analysis).find(f=>f.path.length===2);
-  expect(fold.label).toContain('Statement 1 · Allow · Read');expect(fold.errors).toBe(1);expect(fold.title).toBe('Review access');
+  expect(fold.label).toContain('#1 · Allow · Read');expect(fold.errors).toBe(1);expect(fold.title).toBe('Review access');
   const [fix]=diagnosticFixes(text,analysis).get(0);expect(fix.label).toBe('Use ContainsAny');
   const change=fix.changes[0], fixed=text.slice(0,change.from)+change.insert+text.slice(change.to);
   expect(analyzePBAC(fixed).valid).toBe(true);expect(JSON.parse(fixed).Statement[0].description).toBe('Review access');

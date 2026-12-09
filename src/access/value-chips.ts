@@ -17,6 +17,7 @@
 // - free-text properties: the values used in saved policies are not a list of valid values.
 import { escapeHtml as esc } from '../lib/escape';
 import { icon } from './icons';
+import { capList, moreLabel } from './draft-state';
 
 export const NOT_FOUND = 'not found on this server';
 export interface KnownItem { token: unknown; name?: string; id?: string }
@@ -71,6 +72,8 @@ export interface ChipsOptions {
   add: 'picker' | 'text';
   /** Suggestions for the text box: known values that are not chosen yet. */
   suggestions?: unknown[];
+  /** A long list shows six values and "+N more" until it is opened. */
+  expanded?: boolean;
 }
 
 /** Picker rows for the ▾ button of a free-text box: the known values not chosen
@@ -95,17 +98,18 @@ export interface ConditionChipsInput {
   attrs: string;
   path: string;
   fieldName: string;
+  expanded?: boolean;
 }
 
 /** The chip list of one condition, with the add control that fits its property. */
 export function conditionChipsHtml(i: ConditionChipsInput): string {
   if (i.list || i.types) {
     const items = i.list ? i.list.items ?? [] : (i.types ?? []).map(t => ({ token: t }));
-    return valueChipsHtml(valueChips(i.values, { items, complete: !!i.list && !i.list.partial }), { attrs: i.attrs, path: i.path, fieldName: i.fieldName, add: 'picker' });
+    return valueChipsHtml(valueChips(i.values, { items, complete: !!i.list && !i.list.partial }), { attrs: i.attrs, path: i.path, fieldName: i.fieldName, add: 'picker', expanded: i.expanded });
   }
   const known = knownValues(i.saved, i.left);
   const chosen = new Set(i.values);
-  return valueChipsHtml(valueChips(i.values), { attrs: i.attrs, path: i.path, fieldName: i.fieldName, add: 'text', suggestions: [...known].filter(v => !chosen.has(v)) });
+  return valueChipsHtml(valueChips(i.values), { attrs: i.attrs, path: i.path, fieldName: i.fieldName, add: 'text', suggestions: [...known].filter(v => !chosen.has(v)), expanded: i.expanded });
 }
 
 export function valueChipsHtml(chips: ValueChip[], o: ChipsOptions): string {
@@ -119,5 +123,7 @@ export function valueChipsHtml(chips: ValueChip[], o: ChipsOptions): string {
       `<span class="value-combo"><input class="value-add" data-value-add='${o.path}' placeholder="Add value" autocomplete="off" aria-label="Add a value to ${esc(o.fieldName)}" list="${listId}"><button type="button" class="value-suggest" data-command="value-suggest" ${o.attrs} aria-label="Show known values of ${esc(o.fieldName)}" aria-haspopup="dialog">${icon('down')}</button></span>` +
       `<datalist id="${listId}">${[...new Set(o.suggestions.map(valueId))].map(v => `<option value="${esc(v)}"></option>`).join('')}</datalist>` :
       `<input class="value-add" data-value-add='${o.path}' placeholder="Add value" aria-label="Add a value to ${esc(o.fieldName)}">`);
-  return `<span class="value-chips" role="group" aria-label="Values of ${esc(o.fieldName)}">${chips.map(chip).join('')}${add}<button type="button" class="ui-ibtn ui-ibtn-sm" data-command="edit-condition-value" ${o.attrs} aria-label="Edit the values of ${esc(o.fieldName)} as JSON" title="Edit as JSON">${icon('json')}</button></span>`;
+  const { shown, more } = capList(chips.length, o.expanded), hidden = chips.slice(shown);
+  const moreButton = more ? `<button type="button" class="ui-tbtn value-more" data-command="values-more" ${o.attrs} aria-label="Show all ${chips.length} values of ${esc(o.fieldName)}" title="${esc(hidden.map(c => c.name).join(', '))}">${moreLabel(more)}</button>` : '';
+  return `<span class="value-chips" role="group" aria-label="Values of ${esc(o.fieldName)}">${chips.slice(0, shown).map(chip).join('')}${moreButton}${add}<button type="button" class="ui-ibtn ui-ibtn-sm" data-command="edit-condition-value" ${o.attrs} aria-label="Edit the values of ${esc(o.fieldName)} as JSON" title="Edit as JSON">${icon('json')}</button></span>`;
 }

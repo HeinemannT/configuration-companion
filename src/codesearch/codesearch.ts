@@ -247,6 +247,8 @@ const copyRest = el('div', 'cs-copy-rest');
 const copySlot = el('div', 'cs-copy', copyProgress.el, copyRest);
 copySlot.hidden = true;
 const sumEl = el('div', 'cs-sum');
+// Shown by renderSummary (or the replace tab's) once it has something to say.
+sumEl.hidden = true;
 const resEl = attrs(el('div', 'cs-res'), { id: 'cs-results', role: 'tree', 'aria-label': 'Results', tabindex: '-1' });
 const statusEl = el('footer', 'cs-status');
 const shell = attrs(el('section', 'cs ui', qaEl, copySlot, sumEl, resEl, statusEl, live), { 'aria-label': 'Search code' });

@@ -6,7 +6,7 @@
 import { PBAC_ACTIONS, pbacActions, pbacEffect, DENY_IGNORED } from './pbac-syntax';
 import { conditionTree, nodeWords, groupSentence, type TreeNode } from './condition-tree';
 import { subjectChips, valueLabel, type RoleRecord } from './statement-model';
-import { PART, statementLabel, GRANTS_NOTHING_YET, NO_ACTION_TICKED } from './access-terms';
+import { PART, statementLabel, GRANTS_NOTHING_YET, NO_ACTION_TICKED, EVERY_USER, EVERY_USER_START } from './access-terms';
 import type { PolicyJson } from './schema-model';
 
 /** One value shown in a Before or After row. `secondary` is muted text, such as an RID. */
@@ -42,8 +42,10 @@ export const conditionValue = (value: unknown) => value === 'user' ? 'the user' 
 const quoted = (label: string) => '“' + label + '”';
 
 function whoNames(subject: unknown, roles: RoleRecord[]): ShownValue[] {
-  return subjectChips(subject, roles).map(c => c.kind === 'everyone' ? shown('Everyone', 'every user') : c.kind === 'role' ? shown(c.name, c.id !== c.name ? c.id : undefined) : shown(c.name));
+  return subjectChips(subject, roles).map(c => c.kind === 'everyone' ? shown(EVERY_USER_START) : c.kind === 'role' ? shown(c.name, c.id !== c.name ? c.id : undefined) : shown(c.name));
 }
+/** A name inside a sentence: the subject "*" in lower case. */
+const inText = (v: ShownValue) => v.text === EVERY_USER_START ? EVERY_USER : v.text;
 const actionsOf = (statement: PolicyJson) => statement?.Action === '*' ? [...PBAC_ACTIONS] : pbacActions(statement?.Action);
 
 /** The label of a condition as it appears in the editor: "Type contains any". */
@@ -143,9 +145,9 @@ function editedStatement(before: PolicyJson, after: PolicyJson, roles: RoleRecor
   const whoAdded = tokensB.filter(t => !tokensA.includes(t)), whoRemoved = tokensA.filter(t => !tokensB.includes(t));
   const names = (tokens: string[]) => whoNames(tokens.length === 1 && tokens[0] === '*' ? '*' : tokens, roles);
   if (whoAdded.length && whoRemoved.length) out.push({ part: PART.who, kind: 'replace', label: PART.who, before: whoNames(before.Subject, roles), after: whoNames(after.Subject, roles),
-    text: 'Changed who from ' + join(whoNames(before.Subject, roles).map(v => v.text)) + ' to ' + join(whoNames(after.Subject, roles).map(v => v.text)) + '.' + (tokensB.includes('*') ? ' It now applies to every user.' : '') });
+    text: 'Changed who from ' + join(whoNames(before.Subject, roles).map(inText)) + ' to ' + join(whoNames(after.Subject, roles).map(inText)) + '.' });
   else if (whoAdded.length) out.push({ part: PART.who, kind: 'list', label: PART.who, before: [], after: names(whoAdded),
-    text: join(names(whoAdded).map(v => v.text)) + ' added to who.' + (whoAdded.includes('*') ? ' It now applies to every user.' : '') });
+    text: join(names(whoAdded).map(v => v.text)) + ' added to who.' });
   else if (whoRemoved.length) out.push({ part: PART.who, kind: 'list', label: PART.who, before: names(whoRemoved), after: [],
     text: join(names(whoRemoved).map(v => v.text)) + ' removed from who.' });
   const who = join(whoNames(after.Subject, roles).map(v => v.text)) || 'nobody';
@@ -175,9 +177,9 @@ function wholeStatement(statement: PolicyJson, roles: RoleRecord[], side: 'befor
 /** Differences for one statement change from diffStatements. */
 export function statementDifferences(change: StatementChange, roles: RoleRecord[] = []): Difference[] {
   const position = (i: number) => (i + 1);
-  if (change.type === 'added') return [{ part: 'Statement', kind: 'replace', label: '', before: [], after: [], text: 'Added ' + statementLabel(change.afterIndex).toLowerCase() + '.' + (change.after?.Subject === '*' ? ' It applies to every user.' : '') },
+  if (change.type === 'added') return [{ part: 'Statement', kind: 'replace', label: '', before: [], after: [], text: 'Added statement ' + statementLabel(change.afterIndex) + '.' + (change.after?.Subject === '*' ? ' It applies to every user.' : '') },
     ...wholeStatement(change.after, roles, 'after')];
-  if (change.type === 'removed') return [{ part: 'Statement', kind: 'replace', label: '', before: [], after: [], text: 'Removed ' + statementLabel(change.beforeIndex).toLowerCase() + '.' },
+  if (change.type === 'removed') return [{ part: 'Statement', kind: 'replace', label: '', before: [], after: [], text: 'Removed statement ' + statementLabel(change.beforeIndex) + '.' },
     ...wholeStatement(change.before, roles, 'before')];
   const moved: Difference = { part: 'Position', kind: 'replace', label: 'Position', before: [shown(String(position(change.beforeIndex)))], after: [shown(String(position(change.afterIndex)))],
     text: 'Moved from position ' + position(change.beforeIndex) + ' to ' + position(change.afterIndex) + '.' };

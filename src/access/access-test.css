@@ -124,3 +124,6 @@
 @container workarea (max-width:620px) {
   .er-table { min-width: 680px; }
 }
+/* A result whose inputs or saved policies changed after it ran: amber, above the trace. */
+.context-test .result-stale { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; padding: 6px 9px; border-radius: var(--radius-2); background: var(--dirty-bg); border: 1px solid var(--dirty-line); color: var(--text-primary); font-size: var(--ui-fs-sm); }
+.context-test .result-stale > svg { width: 14px; height: 14px; flex: none; color: var(--text-warn); }

@@ -8,7 +8,7 @@ it('lists policies naming the role first, then all others, then New policy', () 
   const policies = [policy('3', 'Zeta', ['role:risk_review']), policy('1', 'Alpha', '*'), policy('2', 'Beta', ['role:other']), policy('4', 'Gamma', ['role:other', 'role:risk_review'])];
   const rows = policyChoices(policies, role, p => p.parent === 'f1' ? 'Shared' : '');
   expect(rows.map(r => [r.group, r.label])).toEqual([
-    ['Naming this role', 'Gamma'], ['Naming this role', 'Zeta'], ['All policies', 'Alpha'], ['All policies', 'Beta'], ['New', 'New policy…']]);
+    ['Policies that name this role', 'Gamma'], ['Policies that name this role', 'Zeta'], ['All policies', 'Alpha'], ['All policies', 'Beta'], ['New', 'New policy…']]);
   expect(rows[0].secondary).toBe('gamma · Shared');
   expect(rows.at(-1)!.rid).toBe(NEW_POLICY);
   expect(namesRole(policies[1], 'risk_review')).toBe(false);

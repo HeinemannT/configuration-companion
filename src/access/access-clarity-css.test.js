@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 const strip = file => readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 const rules = css => css.split('}').map(r => r.split('{')).filter(r => r.length === 2).map(([sel, body]) => ({ sel: sel.split(',').map(s => s.trim()), body }));
 const rule = (css, selector) => rules(css).filter(r => r.sel.includes(selector)).map(r => r.body).join(';');
-const workspace = strip('src/access/access-workspace.css'), review = strip('src/access/access-test.css');
+const workspace = strip('src/access/access-workspace.css'), review = strip('src/access/access-test.css'), matrix = strip('src/access/access-matrix.css');
 
 describe('text floor', () => {
   it('has no 9 or 10 px text in the access test and trace review sheet, and no fixed 11 px text there', () => {
@@ -21,7 +21,8 @@ describe('text floor', () => {
   it('raises legacy test text and the matrix counts, reasons and legend to 12 px', () => {
     for (const sel of ['.context-test .quiet-button', '.context-test .test-scope', '.context-test .result-line > span', '.context-test .check-result pre'])
       expect(rule(workspace, sel), sel).toContain('font-size: var(--ui-fs-sm)');
-    for (const sel of ['.mc.cnt', '.band-toggle .ct', '.mc.why', '.legend']) expect(rules(workspace).filter(r => r.sel.includes(sel)).at(-1).body, sel).toContain('var(--ui-fs-sm)');
+    for (const sel of ['.mc.cnt', '.band-toggle .ct', '.legend', '.mx-hint', '.lw']) expect(rules(matrix).filter(r => r.sel.includes(sel)).at(-1).body, sel).toContain('var(--ui-fs-sm)');
+    expect(matrix).not.toMatch(/font(-size)?:\s*(9|10|11)px/);
   });
 });
 

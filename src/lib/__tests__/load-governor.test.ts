@@ -47,6 +47,27 @@ describe('budgets', () => {
     expect(g.admit('user', { commands: 5, fullReads: 5 })).toBe(0);
   });
 
+  it('keeps each lane its own wait: the copy shows its held post, not another request', async () => {
+    const { waitOf } = await import('../code-index-service');
+    const c = clock();
+    const g = new LoadGovernor({ now: c.now });
+    const cost = { commands: 5, fullReads: 5 };
+    for (let i = 0; i < 2; i++) { g.admit('background', cost, true); g.start('background', cost, 0, 'asked'); }
+    const held = g.admit('background', cost, true);
+    expect(held).toBeGreaterThan(9_000);
+    // A user post goes at once: the overall wait ends, the copy's does not.
+    expect(g.admit('user', cost)).toBe(0);
+    g.start('user', cost, 0);
+    expect(g.state()).toMatchObject({ state: 'ok' });
+    expect(g.state('asked')).toMatchObject({ state: 'waiting' });
+    const sync = Promise.resolve();
+    expect(waitOf({ sync, governor: g, lane: 'asked' }, c.now())).toMatchObject({ kind: 'budget' });
+    // A Refresh (low user lane) does not show the build lane's wait.
+    expect(waitOf({ sync, governor: g, lane: 'low' }, c.now())).toBeNull();
+    c.advance(held);
+    expect(waitOf({ sync, governor: g, lane: 'asked' }, c.now())).toBeNull();
+  });
+
   it('charges response bytes after the answer: a large one delays the next post', () => {
     const c = clock();
     const g = new LoadGovernor({ now: c.now });

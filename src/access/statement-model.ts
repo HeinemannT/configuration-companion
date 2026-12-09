@@ -2,7 +2,7 @@
 // Pure functions over the stored policy JSON. Edits copy only the Statement
 // array; every statement keeps its own keys, order and unknown properties.
 import { PBAC_ACTIONS, pbacActions, pbacEffect, DENY_IGNORED } from './pbac-syntax';
-import { NO_ACTION_TICKED, NO_ONE_NAMED, NO_ONE_NO_ACTION, NO_EFFECT, notAllow } from './access-terms';
+import { NO_ACTION_TICKED, NO_ONE_NAMED, NO_ONE_NO_ACTION, NO_EFFECT, notAllow, EVERY_USER, EVERY_USER_START } from './access-terms';
 import { expressionKind } from './builder-model';
 import { comparisonLabels } from './picker-model';
 import { ruleDescription } from './pbac-annotations';
@@ -20,10 +20,10 @@ const field = (left: unknown) => typeof left === 'string' ? left.replace(/^(reso
 
 /** Subjects as display chips. Role tokens resolve to the role record when known. */
 export function subjectChips(subject: unknown, roles: RoleRecord[] = []): SubjectChip[] {
-  if (subject === '*') return [{ token: '*', kind: 'everyone', name: 'Everyone', id: '*' }];
+  if (subject === '*') return [{ token: '*', kind: 'everyone', name: EVERY_USER_START, id: '*' }];
   return list(subject).map((token): SubjectChip => {
     if (typeof token !== 'string') return { token, kind: 'other', name: JSON.stringify(token), id: '' };
-    if (token === '*') return { token, kind: 'everyone', name: 'Everyone', id: '*' };
+    if (token === '*') return { token, kind: 'everyone', name: EVERY_USER_START, id: '*' };
     if (token.startsWith('role:')) {
       const role = roles.find(r => r.id === token.slice(5));
       return { token, kind: 'role', name: role?.name ?? token.slice(5), id: token.slice(5), rid: role?.rid ?? '', known: !!role };
@@ -117,6 +117,10 @@ function countText(conditions: number, groups: number): string {
 }
 
 type Summary = { effect: string; subjects: SubjectChip[]; actions: Record<string, boolean> };
+/** Who, as words in a sentence: "Every user (*)" only at the start of the sentence. */
+function whoWords(subjects: SubjectChip[], atStart: boolean): string {
+  return joinAnd(subjects.filter(c => c.name).map((c, i) => c.kind === 'everyone' ? (atStart && i === 0 ? EVERY_USER_START : EVERY_USER) : c.name));
+}
 const joinAnd = (items: string[]) => items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + ' and ' + items.at(-1);
 /** Why the statement grants nothing as it stands, or '' when it can grant. A Deny is
  *  said separately: it is ignored, not unfinished. */
@@ -128,8 +132,8 @@ function grantsNothing(sum: Summary): string {
   return nobody && noAction ? NO_ONE_NO_ACTION : nobody ? NO_ONE_NAMED : noAction ? NO_ACTION_TICKED : '';
 }
 /** The sentence once the parts are in words; the plain reason instead when nothing is granted. */
-function sentence(sum: Summary, who: string, objects: string): string {
-  const acts = PBAC_ACTIONS.filter(a => sum.actions[a]);
+function sentence(sum: Summary, objects: string): string {
+  const acts = PBAC_ACTIONS.filter(a => sum.actions[a]), who = whoWords(sum.subjects, sum.effect !== 'Deny');
   if (sum.effect === 'Deny') return 'Deny ' + (who || 'no one') + (acts.length ? ' ' + joinAnd(acts) : '') + ' on ' + objects + '. ' + DENY_IGNORED;
   return grantsNothing(sum) || who + ' may ' + joinAnd(acts) + ' ' + objects + '.';
 }
@@ -140,10 +144,8 @@ export function statementSentence(statement: unknown, roles: RoleRecord[] = []):
   const rest = r.conditions - typeNodes((statement as PolicyJson)?.Resource);
   const objects = r.types.length ? 'objects of type: ' + joinOr(r.types.map(valueLabel)) + (rest > 0 ? ', when ' + rest + (rest === 1 ? ' more condition holds' : ' more conditions hold') : '')
     : r.text.startsWith('objects where ') ? 'objects that meet ' + r.conditions + ' conditions' : r.text;
-  return sentence(sum, joinAnd(sum.subjects.map(c => c.name).filter(Boolean)), objects);
+  return sentence(sum, objects);
 }
-
-
 
 const positiveType = (node: TreeNode) => node.kind === 'condition' && isType(node.left) && !String(node.comparison).startsWith('Not') && node.comparison !== '!=';
 const joinOr = (items: string[]) => items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + ' or ' + items.at(-1);
@@ -159,7 +161,7 @@ export function readsAs(statement: PolicyJson, roles: RoleRecord[] = []): string
     if (tree && (tree.kind !== 'group' || tree.children.length)) rest = groupSentence(tree);
   }
   const objects = (types.length ? 'objects of type: ' + joinOr(types.map(valueLabel)) : 'all objects') + (rest ? ', when ' + rest : '');
-  return sentence(sum, joinAnd(sum.subjects.map(c => c.name).filter(Boolean)), objects);
+  return sentence(sum, objects);
 }
 
 function statementsOf(content: PolicyJson): PolicyJson[] {

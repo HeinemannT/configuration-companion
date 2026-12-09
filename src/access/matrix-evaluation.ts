@@ -108,8 +108,10 @@ export function evaluateMatrixExpression(expression: PolicyJson, context: Policy
   if (expression.HasRole) {
     const roles = expression.HasRole.Roles;
     if (!Array.isArray(roles) || !roles.length || !roleIds) return unknown('Role membership requires evaluation');
-    // A matrix row simulates the Role entity, not a User with local assignments.
-    return fact(roles.some((id: string) => roleIds.has(id)));
+    // A matrix row simulates the Role entity, not a User with local assignments: a role the
+    // row does not hold never matches. One it holds matches only where it is held on the
+    // related object, so the grant is under a condition and not for all objects.
+    return roles.some((id: string) => roleIds.has(id)) ? fact(null, false, false, 'Role membership on the related object') : fact(false);
   }
   if (expression.HasAccessTo) return unknown('Related-object access requires an engine test');
   const c = expression.Condition;

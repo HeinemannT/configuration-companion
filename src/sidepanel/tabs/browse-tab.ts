@@ -89,16 +89,17 @@ export class BrowseTab implements Tab {
   private treesStale = false;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   /** The locate under way: its rid, the row it was asked from, and whether the row shows it is working. */
-  private locating: { rid: string; key: string | null; busy: boolean; timers: Array<ReturnType<typeof setTimeout>> } | null = null;
+  private locating: { rid: string; req: number; key: string | null; busy: boolean; timers: Array<ReturnType<typeof setTimeout>> } | null = null;
   /** What the last locate said at its row, until `until`. */
   private locNote: { key: string; text: string; until: number } | null = null;
   private locNoteTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The rid of the last locate asked for: answers for any other are late and dropped. */
-  private lastLocate: string | null = null;
+  /** The request id of the last locate asked for: answers to any other
+   *  request (also an older click on the same row) are late and dropped. */
+  private lastLocate = 0;
 
   constructor(private readonly send: SendFn, private readonly onOpen: (rid: string) => void) {
     this.src = new BrowseSource(send);
-    this.src.onLocated = (rid, answer) => this.located(rid, answer);
+    this.src.onLocated = (rid, answer, req) => this.located(rid, answer, req);
     this.shell = V.buildShell();
     this.wire();
   }
@@ -589,14 +590,14 @@ export class BrowseTab implements Tab {
     const req = locateRequest(this.nodes(), rid);
     this.endLocating();
     this.locNote = null;
+    const id = ++this.lastLocate;
     const timers = [
-      setTimeout(() => { if (this.locating?.rid === rid) { this.locating.busy = true; this.paintLocate(); } }, LOCATE_BUSY_AFTER_MS),
-      setTimeout(() => { if (this.locating?.rid === rid) { this.endLocating(); this.paintLocate(); } }, LOCATE_GIVE_UP_MS),
+      setTimeout(() => { if (this.locating?.req === id) { this.locating.busy = true; this.paintLocate(); } }, LOCATE_BUSY_AFTER_MS),
+      setTimeout(() => { if (this.locating?.req === id) { this.endLocating(); this.paintLocate(); } }, LOCATE_GIVE_UP_MS),
     ];
-    this.locating = { rid, key, busy: false, timers };
-    this.lastLocate = rid;
+    this.locating = { rid, req: id, key, busy: false, timers };
     this.paintLocate();
-    this.src.locate(req.rids, req.tabs);
+    this.src.locate(req.rids, req.tabs, id);
   }
 
   private endLocating(): void {
@@ -604,11 +605,11 @@ export class BrowseTab implements Tab {
     this.locating = null;
   }
 
-  private located(rid: string, answer: LocateAnswer): void {
-    // A late answer for an object located before: a newer locate speaks.
-    if (rid !== this.lastLocate) return;
-    const key = this.locating?.rid === rid ? this.locating.key : null;
-    if (this.locating?.rid === rid) this.endLocating();
+  private located(rid: string, answer: LocateAnswer, req?: number): void {
+    // A late answer to an earlier locate (also of the same row): a newer locate speaks.
+    if (req !== this.lastLocate) return;
+    const key = this.locating?.req === req ? this.locating.key : null;
+    if (this.locating?.req === req) this.endLocating();
     const holder = answer.found && answer.found !== rid ? this.nodes()?.find(n => n.rid === answer.found) : undefined;
     const line = locateLine(rid, answer, holder?.name || holder?.businessId);
     if (line.where === 'status' || !key) {

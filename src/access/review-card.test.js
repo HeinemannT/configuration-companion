@@ -11,7 +11,7 @@ it('names the server, policy and statement, then shows only the added value in f
   const values = ['type_risk', 'type_control', 'type_requirement_coverage_long_identifier'];
   const [change] = diffStatements([typeList(values)], [typeList([...values, 'type_process'])]);
   const card = render(statementCardHtml(change, { policy: { name: 'Record owners', id: 'record_owner_access' }, server: 'DEV QA' }));
-  expect(card.querySelector('.rv-target').textContent).toBe('Saves to DEV QA · policy Record owners record_owner_access, statement 1');
+  expect(card.querySelector('.rv-target').textContent).toBe('Saves to DEV QA · policy Record owners #1 record_owner_access');
   expect(card.querySelector('.rv-diffs').textContent).toBe('Added type_process to “Type contains any”.');
   const rows = [...card.querySelectorAll('.rv-delta')];
   expect(rows).toHaveLength(1);

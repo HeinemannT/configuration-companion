@@ -34,7 +34,7 @@ export function pbacCompletionSource(analysisFor, catalogue=async()=>[]) {
     }
     if(target.kind==='subjects' && target.rolePrefix) {
       rows.unshift({...row('user:','Type a user name or ID to search'),continue:true});
-      if(target.bare) rows.unshift(row('*','Everyone'));
+      if(target.bare) rows.unshift(row('*','Every user (*)'));
     }
     if(!rows.length) return null;
     rows=rankCompletions(rows,site.prefix);

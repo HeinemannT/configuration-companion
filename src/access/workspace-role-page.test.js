@@ -39,6 +39,9 @@ const tabStops = () => [...document.querySelectorAll('a[href], button, input, se
 const tabFrom = el => { const stops = tabStops(); return stops[stops.indexOf(el) + 1]; };
 const ROLE = '9000000000000000001';
 const grant = (subject, actions, extra = {}) => ({ Effect: 'Allow', Subject: subject, Action: actions, Resource: { All: [] }, ...extra });
+/** The operations a C R U D notation (crud-notation.ts) shows as granted: filled or outlined. */
+const granted = el => [...el.querySelectorAll('.crud-slot')].filter(s => s.dataset.shape === 'all' || s.dataset.shape === 'condition').map(s => s.dataset.op);
+const slotLabels = el => [...el.querySelectorAll('.crud-slot')].map(s => s.getAttribute('aria-label'));
 
 it('shows one role page without inner tabs: who has it, then what it grants and where each statement comes from', async () => {
   const { snapshot, workspace, $, $$, tick, click } = setup(({ snapshot }) => {
@@ -59,18 +62,48 @@ it('shows one role page without inner tabs: who has it, then what it grants and 
   expect(what.scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
   expect(document.activeElement).toBe(what);
   // Nothing here names the junior role: no 'Naming this role' group.
-  expect($$('.gt-group .gt-title').map(h => h.textContent)).toEqual(['Inherited from Risk review', 'Granted to everyone (*)']);
+  expect($$('.gt-group .gt-title').map(h => h.textContent)).toEqual(['Inherited from Risk review', 'Granted to every user (*)']);
+  // The grid says what it lists, and no column header is empty.
+  expect($('.gt').getAttribute('aria-label')).toBe('Statements that grant to Junior reviewer');
+  expect($$('.gt-head [role="columnheader"]').every(h => h.textContent.trim() || h.getAttribute('aria-label'))).toBe(true);
+  // Key hints are for aria-describedby only: hidden, out of the page's text.
+  expect(['grant-keys', 'grant-keys-group', 'grant-keys-role'].every(id => document.getElementById(id).hidden)).toBe(true);
+  expect($('[data-role-section="what"] .sr-only')).toBeNull();
   // The stored Deny is a row of its own: a Deny tag, its operation shown as named
   // but not granted, and the rules view's wording under it.
   const deny = $('.gt-st.ignored');
   expect(deny.dataset.grantRow).toBe('9000000000000000004:1');
   expect(deny.querySelector('.gt-tag').textContent).toBe('Deny');
-  expect(deny.querySelectorAll('.gt-op.on')).toHaveLength(0);
-  expect(deny.querySelector('.gt-op.named .sr-only').textContent).toBe('Read: named, not granted to this role');
+  expect(granted(deny)).toEqual([]);
+  expect(deny.querySelector('.crud-slot[data-shape="named"]').getAttribute('aria-label')).toBe('Read: named, grants nothing here, inherited from Risk review');
+  expect([deny.dataset.policyRid, deny.dataset.statementIndex, deny.dataset.grantOrigin]).toEqual(['9000000000000000004', '1', 'parent']);
   expect(deny.nextElementSibling.textContent).toBe(DENY_IGNORED);
   await click('.gt-st[data-grant-row="9000000000000000004:2"] [data-command="open-statement"]');
   expect($('.st.sel .n').textContent).toBe('3');
   expect(snapshot && $('#policy-tab-rules')).not.toBeNull();
+});
+
+it('heads the page with the role name, its ID as code and its RID one click from the clipboard', async () => {
+  const { workspace, $, $$, tick, click } = setup();
+  workspace.enter({ kind: 'role', rid: ROLE }); await tick();
+  const head = $('.record-header');
+  expect([head.dataset.recordKind, head.dataset.recordRid, head.dataset.recordId]).toEqual(['role', ROLE, 'risk_review']);
+  expect($('h1.record-title').textContent).toBe('Risk review');
+  expect($('.record-id code').textContent).toBe('risk_review');
+  expect($('.record-rid').textContent).toBe('RID ' + ROLE);
+  expect($('.record-rid').dataset.command).toBe('context-copy-rid');
+  // The text fields are there only while editing.
+  expect([$('.record-name').hidden, $('#business-id').hidden]).toEqual([true, true]);
+  await click('[data-command="edit-name"]');
+  expect([$('.record-name').hidden, $('.record-title').hidden, document.activeElement]).toEqual([false, true, $('.record-name')]);
+  $('.record-name').value = 'Risk reviewer'; $('.record-name').dispatchEvent(new Event('input', { bubbles: true }));
+  expect($('.record-title-text').textContent).toBe('Risk reviewer');
+  $('.record-name').dispatchEvent(new window.FocusEvent('focusout', { bubbles: true }));
+  expect([$('.record-name').hidden, $('.record-title').hidden]).toEqual([true, false]);
+  await click('[data-command="edit-id"]');
+  expect([$('#business-id').hidden, $('.record-id').hidden, document.activeElement]).toEqual([false, true, $('#business-id')]);
+  // Who has this role draws only the sub-sections that hold something: a field assignment, no users.
+  expect($$('[data-role-section="who"] .rp-sub').map(h => h.textContent.split(/\d/)[0].trim())).toEqual(['Through a field']);
 });
 
 it('says what the role counts count: distinct policies, not statements', async () => {
@@ -94,24 +127,28 @@ it('names each reach direction the same way in the Flow and Fields views', async
   expect($$('select[data-scope="kind"] option').map(o => o.textContent)).toEqual(['Descendant objects', 'Objects pointing here', 'Objects linked from here', 'Ancestor objects']);
 });
 
-it('rolls a group up as "any of" its statements and leaves a stored Deny out of the roll-up', async () => {
+it('shows a group as what any one of its statements grants, and leaves a stored Deny out', async () => {
   const { workspace, $, $$, tick } = setup(({ snapshot }) => {
     snapshot.model.policies[0].content.Statement[1].Action = ['Delete', 'Create'];
     snapshot.model.policies[0].content.Statement.push({ Effect: 'Allow', Subject: ['role:risk_review'], Action: ['Update'], Resource: { All: [] } });
   });
   workspace.enter({ kind: 'role', rid: '9000000000000000001' }); await tick();
   const group = $('.gt-group');
-  expect(group.querySelector('.gt-any').textContent).toBe('any of');
-  const on = cells => [...cells.querySelectorAll('.gt-op.on')].map(c => c.textContent.slice(1));
-  expect(on(group.querySelector('.gt-cells'))).toEqual(['Read', 'Update']);
-  expect(group.querySelector('.gt-c-ops .sr-only').textContent).toBe('Any of these statements grants: Read, Update. Not granted by any: Create, Delete.');
-  // Each statement keeps its own cells; "Not granted" is text for screen readers.
+  // No "any of" in the # column: the group row says it on hover.
+  expect(group.querySelector('.gt-c-num').textContent).toBe('');
+  expect(group.querySelector('.gt-c-ops').title).toBe('A group row shows what any one of its statements grants.');
+  expect(granted(group)).toEqual(['Read', 'Update']);
+  // Read for some objects, Update on all objects: a plain letter and a filled chip, one label each.
+  expect(slotLabels(group)).toEqual(['Create: not granted', 'Read: granted', 'Update: on all objects', 'Delete: not granted']);
+  expect(group.querySelector('.gt-c-ops').textContent).toBe('– R U –');
+  // Each statement keeps its own slots; no screen-reader-only copy of the letters.
   const rows = $$('.gt-st');
-  expect(on(rows[0])).toEqual(['Read']);
-  expect(rows[0].querySelectorAll('.gt-op.off .sr-only')[0].textContent).toBe('Create: Not granted');
+  expect(granted(rows[0])).toEqual(['Read']);
+  expect(rows[0].querySelector('.crud-slot').getAttribute('aria-label')).toBe('Create: not granted');
+  expect(rows[0].querySelector('.sr-only')).toBeNull();
   expect(rows[1].classList.contains('ignored')).toBe(true);
-  expect(on(rows[1])).toEqual([]);
-  expect(on(rows[2])).toEqual(['Update']);
+  expect(granted(rows[1])).toEqual([]);
+  expect(granted(rows[2])).toEqual(['Update']);
 });
 
 it('opens and closes groups and statements with the keyboard', async () => {
@@ -132,7 +169,7 @@ it('opens and closes groups and statements with the keyboard', async () => {
   expect(own.getAttribute('aria-expanded')).toBe('false');
   expect($$('.gt-st[data-grant-of="own"]').every(r => r.hidden)).toBe(true);
   // The roll-up still reads while the group is closed.
-  expect(own.querySelectorAll('.gt-cells .gt-op.on')).toHaveLength(1);
+  expect(granted(own)).toHaveLength(1);
   await key(own, { key: 'ArrowDown' });
   expect(document.activeElement).toBe(everyone);
   await key(everyone, { key: 'ArrowUp' });
@@ -190,7 +227,9 @@ it('lists a grandparent role as its own read-only group', async () => {
   workspace.enter({ kind: 'role', rid: '9000000000000000010' }); await tick();
   expect($$('.gt-group .gt-title').map(t => t.textContent)).toEqual(['Inherited from Risk review', 'Inherited from Senior reviewer']);
   expect($$('.gt-group .gt-c-app').map(c => c.textContent)).toEqual(['1 statement in 1 policy · +1 that grants nothing · Read-only', '1 statement in 1 policy · Read-only']);
-  expect($$('.gt-group')[1].querySelector('.gt-c-ops .sr-only').textContent).toBe('Any of these statements grants: Update. Not granted by any: Create, Read, Delete.');
+  expect(slotLabels($$('.gt-group')[1])).toEqual(['Create: not granted', 'Read: not granted', 'Update: on all objects, inherited from Senior reviewer', 'Delete: not granted']);
+  // Inherited grants are drawn in the secondary colour, never faded.
+  expect($$('.gt-group')[1].querySelector('.crud-slot[data-shape="all"]').classList.contains('secondary')).toBe(true);
 });
 
 it('counts nothing from a disabled or invalid policy and says so in words', async () => {
@@ -202,9 +241,9 @@ it('counts nothing from a disabled or invalid policy and says so in words', asyn
   const rows = $$('.gt-st');
   expect(rows.map(r => r.querySelector('.gt-tag')?.textContent)).toEqual(['Disabled', 'Disabled', 'Invalid']);
   expect(rows.every(r => r.classList.contains('inactive') || r.classList.contains('ignored'))).toBe(true);
-  expect(rows.flatMap(r => [...r.querySelectorAll('.gt-op.on')])).toEqual([]);
-  expect(rows[2].querySelector('.gt-op.named .sr-only').textContent).toBe('Update: named, not granted to this role');
-  expect($('.gt-group .gt-cells .gt-op.on')).toBeNull();
+  expect(rows.flatMap(granted)).toEqual([]);
+  expect(rows[2].querySelector('.crud-slot[data-shape="named"]').getAttribute('aria-label')).toBe('Update: named, grants nothing here');
+  expect(granted($('.gt-group'))).toEqual([]);
   expect($('[data-role-section="what"] .rp-cnt').textContent).toBe('0 statements in 0 policies grant to this role · +3 that grant nothing');
   // The group labels add up to the header: granting rows, then the rest.
   expect($$('.gt-group .gt-c-app .n').map(n => n.textContent)).toEqual(['0 statements in 0 policies · +3 that grant nothing']);
@@ -218,19 +257,38 @@ it('shows a condition check as naming operations it does not grant to this role'
   });
   workspace.enter({ kind: 'role', rid: ROLE }); await tick();
   const group = $('.gt-group[data-origin="condition"]');
-  expect(group.querySelector('.gt-c-ops').textContent).toBe('Grants nothing to this role.');
+  expect(group.querySelector('.gt-c-ops').title).toBe('Grants nothing to this role.');
+  // A condition check starts closed.
+  expect(group.getAttribute('aria-expanded')).toBe('false');
   const row = $('.gt-st[data-grant-of="condition"]');
-  expect(row.querySelectorAll('.gt-op.on')).toHaveLength(0);
-  expect(row.querySelector('.gt-op.named').title).toBe('Delete: named, not granted to this role');
-  expect($('.rp-summary').textContent).toBe('Held through 1 field assignment. May Read on some objects; Create, Update and Delete: Not granted.');
+  expect(granted(row)).toEqual([]);
+  expect(row.querySelector('.crud-slot[data-shape="named"]').title).toBe('Delete: named, grants nothing here');
+  expect($('.rp-summary').textContent).toBe('Held through 1 field assignment. Adds Read (1 statement).');
 });
 
-it('says "on some objects" only while every grant of an operation has a condition', async () => {
-  const { workspace, $, tick } = setup(({ snapshot }) => {
-    snapshot.model.policies[0].content.Statement.push(grant(['role:risk_review'], ['Read', 'Update']));
+it('counts in the summary what the role adds, what it inherits and what applies to every user (*)', async () => {
+  const { workspace, $, $$, tick } = setup(({ snapshot }) => {
+    snapshot.model.roles.push({ rid: '9000000000000000010', id: 'junior', name: 'Junior reviewer', parent: ROLE });
+    snapshot.model.policies[0].content.Statement.push(grant(['role:risk_review'], ['Read', 'Update']), grant(['role:junior'], ['Delete']), grant('*', ['Read']));
   });
   workspace.enter({ kind: 'role', rid: ROLE }); await tick();
-  expect($('.rp-summary').textContent).toBe('Held through 1 field assignment. May Read and Update; Create and Delete: Not granted.');
+  expect($('.rp-summary').textContent).toBe('Held through 1 field assignment. Adds Read, Update (2 statements). 1 statement applies to every user (*).');
+  workspace.enter({ kind: 'role', rid: '9000000000000000010' }); await tick();
+  expect($('.rp-summary').textContent).toBe('No one holds this role yet. Adds Delete (1 statement). Inherits Read, Update from Risk review (2 statements). 1 statement applies to every user (*).');
+  // The order of the groups, and which start open: every user (*) starts closed.
+  expect($$('.gt-group').map(g => [g.dataset.origin, g.getAttribute('aria-expanded')])).toEqual([['own', 'true'], ['parent', 'true'], ['everyone', 'false']]);
+  expect($$('.gt-st[data-grant-of="everyone"]').every(r => r.hidden)).toBe(true);
+});
+
+it('starts a higher ancestor\'s group closed when it has more than three rows', async () => {
+  const { workspace, $$, tick } = setup(({ snapshot }) => {
+    snapshot.model.roles.push({ rid: '9000000000000000011', id: 'senior', name: 'Senior reviewer', parent: '' });
+    snapshot.model.roles[0].parent = '9000000000000000011';
+    snapshot.model.roles.push({ rid: '9000000000000000010', id: 'junior', name: 'Junior reviewer', parent: ROLE });
+    for (let i = 0; i < 4; i++) snapshot.model.policies[0].content.Statement.push(grant(['role:senior'], ['Read']));
+  });
+  workspace.enter({ kind: 'role', rid: '9000000000000000010' }); await tick();
+  expect($$('.gt-group').map(g => [g.dataset.viaRoleId, g.getAttribute('aria-expanded')])).toEqual([['risk_review', 'true'], ['senior', 'false']]);
 });
 
 it('shows a long group in place: eight rows, then "Show N more"', async () => {
@@ -318,11 +376,13 @@ it('says an empty section in one line and keeps both add actions in the header',
     snapshot.model.roles.push({ rid: '9000000000000000010', id: 'nobody', name: 'Nobody', parent: '' });
   });
   workspace.enter({ kind: 'role', rid: '9000000000000000010' }); await tick();
+  // Only sub-sections that hold something are drawn: here none, so one line.
   expect($$('[data-role-section="who"] .rp-empty').map(p => p.textContent)).toEqual([
-    'No field assignment. Users named in an object’s field get the role on that object.', 'No users or groups hold this role directly.']);
+    'No field assignment and no user or group. Users named in an object’s field get the role on that object.']);
+  expect($$('[data-role-section="who"] .rp-sub')).toEqual([]);
   expect($('[data-role-section="who"] .rp-cnt').textContent).toBe('0 field assignments · 0 users or groups');
   expect($$('[data-role-section="who"] .rp-sh button').map(b => b.dataset.command)).toEqual(['add-assignment', 'add-global']);
-  expect($('[data-role-section="what"] .rp-empty').textContent).toBe('No policy names this role, none come from its parent roles, and none apply to everyone.');
+  expect($('[data-role-section="what"] .rp-empty').textContent).toBe('No policy names this role, none come from its parent roles, and none apply to every user (*).');
   expect($('.rp-summary').textContent).toBe('No one holds this role yet. Nothing grants it anything.');
 });
 
@@ -346,15 +406,16 @@ it('keeps Performance and help one keyboard step away behind More in the top bar
   expect(document.body.textContent).not.toContain('Companion · Access');
 });
 
-it('cuts long explorer names in the middle and shows the full name on keyboard focus', async () => {
+it('cuts long explorer names once, at the end, and shows the full name on keyboard focus', async () => {
   const { workspace, $, tick } = setup(({ snapshot }) => {
     snapshot.model.policies[0].name = 'All Organisational Content - Maintain (by Organization Manager)';
   });
   workspace.enter({ kind: 'role', rid: '9000000000000000001' }); await tick();
   const row = $('#tree [data-open="9000000000000000004"]');
-  expect(row.querySelector('.tree-name-start').textContent).toBe('All Organisational Content - ');
-  expect(row.querySelector('.tree-name-end').textContent).toBe('Maintain (by Organization Manager)');
-  expect($('#tree [data-open="9000000000000000001"] .tree-name').children).toHaveLength(1);
+  // One text run: the CSS cuts it at the end (a policy name wraps to two lines first).
+  expect(row.querySelector('.tree-name').textContent).toBe('All Organisational Content - Maintain (by Organization Manager)');
+  expect(row.querySelector('.tree-name').children).toHaveLength(0);
+  expect(row.dataset.kind).toBe('policy');
   row.focus(); await tick();
   const tip = $('#name-tip');
   expect(tip.hidden).toBe(false);
@@ -474,12 +535,13 @@ it('closes Pending edits by itself when an undo on the role page leaves nothing 
   expect($('#tabs [role="tab"][aria-selected="true"]').dataset.tabKey).toBe('role:' + ROLE);
 });
 
-it('shows the matrix\'s own counts in the Can do panel, and no numbers before the matrix has counted', async () => {
+it('shows in the Can do grid what the role adds, from the matrix\'s own index, counted without opening the matrix', async () => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   const metadata = classes => ({ types: { Identifiable: { parents: [], concrete: false }, CeIssue: { parents: ['Identifiable'], concrete: true },
     ...Object.fromEntries(Object.keys(classes).map(type => [type, { parents: ['Identifiable'], concrete: true }])) }, models: {}, references: {}, unsupported: [], unavailable: [] });
-  const t = setup(() => {}, async (request, fixture) => request.operation === 'matrixMetadata' ? (await gate, { ...metadata(fixture.classes), unsupported: request.references }) : undefined);
+  // A statement for every user (*): the grid leaves it out.
+  const t = setup(({ snapshot }) => { snapshot.model.policies[0].content.Statement.push(grant('*', ['Delete'])); }, async (request, fixture) => request.operation === 'matrixMetadata' ? (await gate, { ...metadata(fixture.classes), unsupported: request.references }) : undefined);
   // Wide enough for the details pane to show beside the page.
   const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
@@ -487,19 +549,31 @@ it('shows the matrix\'s own counts in the Can do panel, and no numbers before th
   t.workspace.enter({ kind: 'role', rid: ROLE }); await t.tick();
   const panel = () => t.$('#context-panel');
   expect(panel().hidden).toBe(false);
-  expect(panel().querySelector('[data-counts]').textContent).toBe('Open the matrix to count.');
+  // The panel starts the matrix's one evidence load itself and waits for it: no numbers yet.
+  expect(panel().querySelector('[data-counts]').textContent).toBe('Counting types…');
   expect(panel().textContent).not.toMatch(/\d+ of \d+/);
-  // While the matrix loads its evidence the panel waits too.
+  expect(t.api.mock.calls.filter(([r]) => r.operation === 'matrixMetadata')).toHaveLength(1);
+  // Opening the matrix meanwhile does not load it again.
   await t.click('[data-command="matrix"]');
   t.workspace.enter({ kind: 'role', rid: ROLE }); await t.tick();
-  expect(panel().querySelector('[data-counts]').textContent).toBe('Counting in the matrix…');
+  expect(panel().querySelector('[data-counts]').textContent).toBe('Counting types…');
+  expect(t.api.mock.calls.filter(([r]) => r.operation === 'matrixMetadata')).toHaveLength(1);
   release(); await t.tick(); await t.tick();
   // Then the panel shows the matrix's numbers: same index, same denominators.
   const { createMatrixIndex } = await import('./matrix-model');
-  const { roleBandCounts, countWords } = await import('./matrix-grid.js');
+  const { roleBandCounts } = await import('./matrix-grid.js');
   const index = createMatrixIndex(t.snapshot.model, t.snapshot.classes, t.snapshot.typeChildren, metadata(t.classes));
-  const read = [...panel().querySelectorAll('.ctx-op')].find(op => op.querySelector('.ctx-op-h').textContent === 'Read');
-  expect([...read.querySelectorAll('.kv b')].map(b => b.textContent)).toEqual(roleBandCounts(index, ROLE, 'Read').map(countWords));
+  const column = op => [...panel().querySelectorAll(`.cando td[data-op="${op}"]`)];
+  const adds = roleBandCounts(index, ROLE, 'Read', { own: true });
+  expect(column('Read').map(td => td.dataset.granted)).toEqual(adds.map(r => String(r.granted)));
+  // Each cell carries its full pair for a tool; the rows and columns are headed.
+  expect(column('Read')[0].getAttribute('aria-label')).toBe(`Read on ${adds[0].group}: ${adds[0].granted} of ${adds[0].total} types`);
+  expect([...panel().querySelectorAll('.cando thead th')].map(th => th.textContent)).toEqual(['Types', 'C', 'R', 'U', 'D']);
+  expect([...panel().querySelectorAll('.cando tbody th[scope="row"]')]).toHaveLength(adds.length);
+  // Delete comes only from every user (*): counted in the matrix, left out of the grid.
+  expect(roleBandCounts(index, ROLE, 'Delete').some(r => r.granted)).toBe(true);
+  expect(column('Delete').map(td => td.textContent)).toEqual(adds.map(() => '–'));
+  expect(panel().textContent).toContain('Inherited statements and those for every user (*) are left out.');
   expect(panel().querySelector('[data-counts]')).toBeNull();
   } finally { if (width) Object.defineProperty(window, 'innerWidth', width); else delete window.innerWidth; }
 });
@@ -547,7 +621,7 @@ it('does not keep the Find in lists filter across a reload, also one saved by an
   expect(remount({ ...data, state: { ...data.state, roleFilter: ROLE, roleFilterFrom: undefined } })).toBeNull();
 });
 
-it('closes the details pane below 1000 px and the lists below 760 px when the window narrows', async () => {
+it('closes the details pane below 1240 px and the lists below 760 px when the window narrows', async () => {
   const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
   const resize = async w => { Object.defineProperty(window, 'innerWidth', { configurable: true, value: w }); window.dispatchEvent(new Event('resize')); await new Promise(r => setTimeout(r, 0)); };
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
@@ -556,10 +630,10 @@ it('closes the details pane below 1000 px and the lists below 760 px when the wi
     t.workspace.enter({ kind: 'role', rid: ROLE }); await t.tick();
     const panel = t.$('#context-panel'), lists = () => !document.body.classList.contains('no-explorer');
     expect([panel.hidden, lists()]).toEqual([false, true]);
-    // 1000 px still has room for both beside the page.
-    await resize(1000);
+    // 1240 px still has room for both beside the page.
+    await resize(1240);
     expect([panel.hidden, lists()]).toEqual([false, true]);
-    await resize(900);
+    await resize(1239);
     expect([panel.hidden, t.$('[data-command="context-panel"]').getAttribute('aria-expanded'), lists()]).toEqual([true, 'false', true]);
     await resize(759);
     expect([panel.hidden, lists()]).toEqual([true, false]);
@@ -579,9 +653,9 @@ it('the details-pane and lists buttons toggle their pane at every width', async 
       t.workspace.enter({ kind: 'role', rid: ROLE }); await t.tick();
       const panel = t.$('#context-panel'), button = t.$('.context-toggle[data-command="context-panel"]');
       const pane = () => [panel.hidden, button.getAttribute('aria-expanded')];
-      // Inline beside the page from 1000 px: open by default. Below: a closed drawer.
-      const first = w >= 1000 ? [false, 'true'] : [true, 'false'];
-      const flipped = w >= 1000 ? [true, 'false'] : [false, 'true'];
+      // Inline beside the page from 1240 px: open by default. Below: a closed drawer.
+      const first = w >= 1240 ? [false, 'true'] : [true, 'false'];
+      const flipped = w >= 1240 ? [true, 'false'] : [false, 'true'];
       expect(pane(), `${w} px start`).toEqual(first);
       await t.click('.context-toggle[data-command="context-panel"]');
       expect(pane(), `${w} px after one click`).toEqual(flipped);

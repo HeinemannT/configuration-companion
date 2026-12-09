@@ -78,7 +78,7 @@ it('authors and tests a Create request with typed pickers, negative cases and re
   await click('[data-command="focus-test-failure"]');
   expect(document.activeElement).toBe($('[data-create-value="name"]'));
   await input('[data-create-value="name"]','Revised');
-  expect($('#check-result').textContent).toContain('Changed since test');
+  expect($('#check-result').textContent).toContain('Inputs or saved policies changed since this test ran.');
   expect($('.result-line').dataset.outcome).toBe('unknown');
   $('[data-create-value="name"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}));await tick();
   expect(api.mock.calls.filter(([r])=>r.operation==='trace')).toHaveLength(2);

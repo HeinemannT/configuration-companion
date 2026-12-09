@@ -9,7 +9,7 @@ import { classifyScript, scriptLimitProblem } from './script-kinds';
 import { log } from './logger';
 import { AUTH_TIMEOUT, EC_TIMEOUT } from './constants';
 import { BACKGROUND_TIMEOUT, isAskedByUser, isLowPriority, noteQueueWait, requestClassOf, type RequestClass } from './request-class';
-import { governorFor, OVERLOAD_TEXT, scriptBudgetSentence, type LoadGovernor, type LoadState, type PostCost, type ScriptKey } from './load-governor';
+import { governorFor, OVERLOAD_TEXT, scriptBudgetSentence, waitLane, type LoadGovernor, type LoadState, type PostCost, type ScriptKey } from './load-governor';
 
 export type CommandIntent = 'read' | 'write';
 export type BmpTransportErrorKind =
@@ -382,7 +382,7 @@ export class BmpTransport {
         start: (waitedMs: number) => {
           detach();
           held = waitedMs;
-          this.governor.start(requestClass(), cost, waitedMs);
+          this.governor.start(requestClass(), cost, waitedMs, waitLane(requestClass(), job.asked, job.low));
           request().then(resolve, reject).finally(() => {
             this.inFlight = false;
             this.pump();
@@ -414,7 +414,7 @@ export class BmpTransport {
     if (index < 0) index = 0;
     const job = this.queue[index];
     const cls = job.requestClass();
-    const wait = this.governor.admit(cls, job.cost, job.asked);
+    const wait = this.governor.admit(cls, job.cost, job.asked, job.low);
     if (wait < 0) {
       // Background work is stopped after an overload signal: refused, the
       // caller sees why; user posts go on.
