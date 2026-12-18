@@ -6,6 +6,8 @@
 
 import type { EditPageContext, EnrichMode } from './lib/types';
 import type { DetectionResult } from './lib/dom-scanner';
+import type { InputViewMembers } from './lib/input-members';
+import type { InputMemberCode } from './lib/input-member-code';
 
 /** Cascade target on the badge — for flow-bearing widgets we surface the
  *  next link in the chain (InputView → inputSet, ActionButton → actionObject)
@@ -60,6 +62,20 @@ export class ContentState {
   editPageInspectLoadingRid: string | null = null;
   editPageInspectRequest = 0;
   editPageInspectRetryAt = 0;
+
+  /** Members of the rendered input views, joined to their elements through
+   *  React (lib/input-members.ts), per input view RID. Refreshed on every
+   *  Inspect sync. */
+  inputMembers = new Map<string, InputViewMembers>();
+  /** Members' identity and main code from the object read, per member RID;
+   *  `memberCodeAsked`: asked once per page (a failed read is asked again
+   *  after RE_ENRICH). */
+  memberCode = new Map<string, InputMemberCode>();
+  memberCodeAsked = new Set<string>();
+  /** Members the worker answered without an object (not read, or not
+   *  confirmed to belong to the input view): their card ends in a plain
+   *  "Code not read.", never a spinner. */
+  memberCodeNone = new Set<string>();
 
   // Enrichment data from server (RID → identity)
   enrichments = new Map<string, EnrichmentData>();
@@ -143,6 +159,13 @@ export class ContentState {
     this.discoveredRids.clear();
   }
 
+  resetInputMembers() {
+    this.inputMembers.clear();
+    this.memberCode.clear();
+    this.memberCodeAsked.clear();
+    this.memberCodeNone.clear();
+  }
+
   resetEditPageInspection() {
     this.editPageInspectRid = null;
     this.editPageInspectFields = [];
@@ -166,6 +189,7 @@ export class ContentState {
     this.fiberPageContext = null;
     this.editPageContext = null;
     this.resetEditPageInspection();
+    this.resetInputMembers();
     this.enrichments.clear();
     this.resetOverlays();
     this.pageHeaderElement = null;

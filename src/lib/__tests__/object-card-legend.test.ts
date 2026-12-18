@@ -22,20 +22,20 @@ describe('badge card hint row', () => {
     const card = withInstance();
     const row = laidOut(card, 292, 280);
     fitCardLegend(card);
-    expect(row.textContent).toBe('ClickIDShiftRIDAltInstance IDCtrlReference');
+    expect(row.textContent).toBe('Clickcopy IDShiftRIDAltInstance IDCtrlReference');
   });
 
   it('drops it when the row would overflow, leaving Click · Shift · Ctrl', () => {
     const card = withInstance();
     const row = laidOut(card, 292, 310);
     fitCardLegend(card);
-    expect(row.textContent).toBe('ClickIDShiftRIDCtrlReference');
+    expect(row.textContent).toBe('Clickcopy IDShiftRIDCtrlReference');
     expect(card.querySelectorAll('.crev-tt-legend')).toHaveLength(1);
   });
 
   it('a card without an Instance ID row never shows it', () => {
     const card = buildObjectCard({ name: 'Risks', type: 'ExtendedTable', rid: '123', businessId: 'risks', color: '#fa4d56', showCopyLegend: true });
-    expect(card.querySelector('.crev-tt-legend')?.textContent).toBe('ClickIDShiftRIDCtrlReference');
+    expect(card.querySelector('.crev-tt-legend')?.textContent).toBe('Clickcopy IDShiftRIDCtrlReference');
   });
 
   it('the row cannot wrap or paint outside the card', () => {

@@ -4,8 +4,12 @@
  * draggable, resizable iframe inside the current tab — replaces
  * chrome.windows.create popup windows for code-bearing surfaces.
  *
- * Keyed by `kind`: at most one frame per kind, and switching to a new URL
- * within the same kind swaps the iframe src.
+ * Keyed by frame id: at most one frame per kind, and switching to a new URL
+ * within the same kind swaps the iframe src. The one exception is the
+ * Extended Code editor: up to two editor windows (ids `editor` and
+ * `editor-2`, lib/editor-windows.ts), each with its own placement, unsaved
+ * changes, title, activation and close handshakes. Every other kind's id is
+ * the kind itself.
  */
 
 import { matchesShortcut, withShortcut } from './lib/shortcuts';
@@ -16,10 +20,15 @@ import { showToast } from './lib/toast';
 import { ICON_ARROWS_OUT_SIMPLE, ICON_ARROWS_IN_SIMPLE, ICON_X } from './lib/icons';
 import { ensureOverlayStyle } from './content-overlay-style';
 import type { FrameActivation, FrameKind, FrameMountDisposition, InspectorMessage } from './lib/types';
+import { chooseEditorWindow, editorNavigationFrom, editorSlot, isEditorFrameId } from './lib/editor-windows';
 import {
+  CODE_SEARCH_MIN_WIDTH,
   centeredFrameBounds,
+  framesOverlap,
+  placeBeside,
   detectFrameSnapZone,
   fitFrameBounds,
+  openFrameSize,
   maximizedFrameBounds,
   moveFrameBounds,
   resizeFrameBounds,
@@ -39,6 +48,9 @@ const MAX_Z = 2_147_483_646;
 const HOST_ID_PREFIX = 'crev-frame-overlay-';
 
 interface FrameState {
+  /** The window's id in `frames`: the kind, or `editor-2` for the second
+   *  editor window. */
+  id: string;
   kind: FrameKind;
   url: string;
   resourceKey: string;
@@ -64,11 +76,25 @@ interface FrameState {
   /** Close and replace handshakes waiting for the frame's answer, and whether the frame
    *  acknowledged them (CREV_OVERLAY_CLOSE_PENDING). Handed over on re-injection. */
   inflight: Set<InflightAsk>;
+  /** When the window was last brought forward (useCounter): a launch from
+   *  elsewhere goes to the editor window used last. */
+  lastUsed: number;
+  /** Its bounds before the page was split into two columns for a window
+   *  opened beside it (placeBeside); dropped when the user moves or resizes
+   *  it. The next open from it gives this back when the page has room. */
+  splitFrom?: Bounds;
+  /** Its size before the page forced it smaller (a tiny viewport fitted
+   *  it): never stored, and given back when the page is wide again. Unset
+   *  while the window has the size it was given (a user's, a stored or a
+   *  placement beside another). */
+  squeezed?: { width: number; height: number };
 }
 
 interface InflightAsk { purpose: 'close' | 'replace'; acknowledged: boolean }
 
-const frames = new Map<FrameKind, FrameState>();
+const frames = new Map<string, FrameState>();
+/** Bumped each time a window is brought forward (FrameState.lastUsed). */
+let useCounter = 0;
 /** Close/replace handshakes waiting for a frame's answer: cancelled by
  *  teardown, so their window listeners do not outlive this instance. */
 const handshakes = new Set<() => void>();
@@ -78,7 +104,7 @@ const handshakes = new Set<() => void>();
 // same kind arriving back-to-back would both pass the `frames.get` guard
 // and each append a host → two identical overlays. Reserve the slot
 // synchronously here to close that window.
-const mounting = new Set<FrameKind>();
+const mounting = new Set<string>();
 /** Latest request received while a kind is still reading its saved bounds.
  * Replayed after the first mount so rapid clicks never disappear. */
 interface PendingMount {
@@ -86,7 +112,7 @@ interface PendingMount {
   resolve: (disposition: FrameMountDisposition) => void;
 }
 
-const pendingMounts = new Map<FrameKind, PendingMount>();
+const pendingMounts = new Map<string, PendingMount>();
 
 // Set by teardownFrameOverlayModule(). A mount that was awaiting readBounds()
 // when re-injection tore the module down must NOT append its host afterwards —
@@ -194,17 +220,43 @@ export interface MountFrameOptions {
   resourceKey?: string;
   replaceExisting?: boolean;
   activation?: FrameActivation;
+  /** Editor windows only: opened from the editor window with this frame id
+   *  (a reference in its code). That window is never replaced: the other
+   *  editor window is used, or a second one opened beside it. */
+  beside?: string;
 }
 
 /** Frames that post CREV_FRAME_TITLE whenever the object they show changes. */
-const SELF_TITLED_KINDS: ReadonlySet<FrameKind> = new Set<FrameKind>(['objectview']);
+const SELF_TITLED_KINDS: ReadonlySet<FrameKind> = new Set<FrameKind>(['objectview', 'editor']);
 const MAX_TITLE_LENGTH = 300;
 
 // ── Public API ─────────────────────────────────────────────────
 
+/** The open editor windows, for the window choice. */
+function editorWindows(): Array<{ id: string; resourceKey: string; lastUsed: number }> {
+  return [...frames.values()].filter(f => f.kind === 'editor').map(f => ({ id: f.id, resourceKey: f.resourceKey, lastUsed: f.lastUsed }));
+}
+
 export async function mountFrameOverlay(opts: MountFrameOptions): Promise<FrameMountDisposition> {
-  const existing = frames.get(opts.kind);
+  let id: string = opts.kind;
+  // The window the launch came from, read before anything awaits: the editor
+  // window that asked (`beside`), else the window that has focus (Code Search
+  // when a hit is opened, an editor when its object window button is used).
+  const fromWindow = (opts.beside ? frames.get(opts.beside) : undefined) ?? focusedFrame();
+  if (opts.kind === 'editor') {
+    const choice = chooseEditorWindow(editorWindows(), { resourceKey: opts.resourceKey ?? opts.url, replaceExisting: opts.replaceExisting, beside: opts.beside });
+    id = choice.id;
+    // A window does not link back to itself.
+    if (opts.activation?.type === 'editor' && opts.activation.from?.frame === id) {
+      const { from: _from, ...activation } = opts.activation;
+      opts = { ...opts, activation };
+    }
+  }
+  const besideOf = fromWindow && fromWindow.id !== id ? fromWindow : undefined;
+  const existing = frames.get(id);
   if (existing) {
+    // A window reused from another is brought beside it when it covers it.
+    if (besideOf && framesOverlap(existing.bounds, besideOf.bounds)) placeFrameBeside(existing, besideOf);
     const resourceKey = opts.resourceKey ?? opts.url;
     if (!opts.replaceExisting && existing.resourceKey === resourceKey) {
       // A frame that titles itself may still decline the activation (its
@@ -218,16 +270,16 @@ export async function mountFrameOverlay(opts: MountFrameOptions): Promise<FrameM
     return 'replacement-pending';
   }
 
-  // Another mount for this kind is already resolving its bounds. Retain only
-  // the latest intent and replay it once the reserved frame exists.
-  if (mounting.has(opts.kind)) {
-    pendingMounts.get(opts.kind)?.resolve('superseded');
-    return new Promise(resolve => pendingMounts.set(opts.kind, { opts, resolve }));
+  // Another mount for this window is already resolving its bounds. Retain
+  // only the latest intent and replay it once the reserved frame exists.
+  if (mounting.has(id)) {
+    pendingMounts.get(id)?.resolve('superseded');
+    return new Promise(resolve => pendingMounts.set(id, { opts, resolve }));
   }
-  mounting.add(opts.kind);
+  mounting.add(id);
   let disposition: FrameMountDisposition = 'mounted';
   try {
-    const bounds = await readBounds(opts);
+    const { bounds, size } = await readBounds(opts, id, besideOf);
     // Re-injection tore the module down while we were resolving bounds —
     // drop this mount so we don't append a host to a dead module.
     if (moduleTorn) {
@@ -239,17 +291,18 @@ export async function mountFrameOverlay(opts: MountFrameOptions): Promise<FrameM
     // search) can be opened WITHOUT Inspect — which is what used to inject it. Without this the host
     // drops into normal page flow at the bottom-left. Idempotent (DOM-guarded).
     ensureOverlayStyle();
-    const state = createFrame(opts, bounds);
+    const state = createFrame(opts, bounds, id);
+    if (bounds.width < size.width || bounds.height < size.height) state.squeezed = size;
     state.opener = pageFocusOwner();
     document.documentElement.appendChild(state.host);
     attachFrame(state);
     focus(state);
     return disposition;
   } finally {
-    mounting.delete(opts.kind);
-    const pending = pendingMounts.get(opts.kind);
+    mounting.delete(id);
+    const pending = pendingMounts.get(id);
     if (pending) {
-      pendingMounts.delete(opts.kind);
+      pendingMounts.delete(id);
       if (moduleTorn) pending.resolve('dropped');
       else {
         void mountFrameOverlay(pending.opts).then(pending.resolve, () => pending.resolve('failed'));
@@ -261,7 +314,7 @@ export async function mountFrameOverlay(opts: MountFrameOptions): Promise<FrameM
 /** Register a frame whose host is in the page: this module's bookkeeping and
  *  its page listeners (Escape, viewport resize, focus-to-front). */
 function attachFrame(state: FrameState): void {
-  frames.set(state.kind, state);
+  frames.set(state.id, state);
   document.addEventListener('keydown', state.onKeydown, true);
   window.addEventListener('resize', state.onViewportResize);
   state.host.addEventListener('focusin', state.onFocusIn);
@@ -276,15 +329,16 @@ function attachFrame(state: FrameState): void {
 
 /** Remove this module's bookkeeping and listeners of a frame; its host stays. */
 function detachFrame(s: FrameState): void {
-  frames.delete(s.kind);
+  frames.delete(s.id);
   s.cleanupGestures();
   document.removeEventListener('keydown', s.onKeydown, true);
   window.removeEventListener('resize', s.onViewportResize);
   s.host.removeEventListener('focusin', s.onFocusIn);
 }
 
-export function unmountFrameOverlay(kind: FrameKind): void {
-  const s = frames.get(kind);
+/** Close a window without asking (its id: the kind, or `editor-2`). */
+export function unmountFrameOverlay(id: string): void {
+  const s = frames.get(id);
   if (!s) return;
   detachFrame(s);
   const hadFocus = s.host.contains(document.activeElement) || document.activeElement === document.body || document.activeElement == null;
@@ -305,7 +359,7 @@ function syncTaskOpenFlag(): void {
 }
 
 export function unmountAllFrameOverlays(): void {
-  for (const kind of [...frames.keys()]) unmountFrameOverlay(kind);
+  for (const id of [...frames.keys()]) unmountFrameOverlay(id);
 }
 
 /** Data attributes a torn-down module leaves on each frame host for the next
@@ -364,7 +418,7 @@ export function teardownFrameOverlayModule(): void {
       ...(frameIdentity.server ? { identity: frameIdentity } : {}),
     };
     detachFrame(s);
-    if (s.opener?.isConnected) s.opener.setAttribute(OPENER_ATTR, `${s.opener.getAttribute(OPENER_ATTR) ?? ''} ${s.kind}`.trim());
+    if (s.opener?.isConnected) s.opener.setAttribute(OPENER_ATTR, `${s.opener.getAttribute(OPENER_ATTR) ?? ''} ${s.id}`.trim());
     s.host.setAttribute(HANDOVER.marker, '1');
     s.host.setAttribute(HANDOVER.state, JSON.stringify(handover));
   }
@@ -400,7 +454,10 @@ export function adoptMountedFrames(): number {
     host.removeAttribute(HANDOVER.marker);
     host.removeAttribute(HANDOVER.state);
     const kind = host.dataset.kind ?? '';
-    const opener = takeOpener(kind);
+    // The window's id (data-frame); hosts from before two editor windows
+    // carry only the kind.
+    const id = host.dataset.frame ?? kind;
+    const opener = takeOpener(id);
     const iframe = host.querySelector<HTMLIFrameElement>(':scope > iframe.crev-eo-iframe');
     let data: HandoverState | null = null;
     try { data = raw ? JSON.parse(raw) as HandoverState : null; } catch (e) { log.swallow('overlay:adopt', e); }
@@ -410,11 +467,13 @@ export function adoptMountedFrames(): number {
     for (const el of host.querySelectorAll(':scope > .crev-eo-titlebar, :scope > .crev-eo-resize')) el.remove();
     host.classList.remove('crev-eo--dragging', 'crev-eo--resizing');
     iframe.style.pointerEvents = '';
-    if (!FRAME_KINDS.has(kind) || frames.has(kind as FrameKind) || !data || !isBounds(data.bounds)) {
+    const validId = id === kind || (kind === 'editor' && isEditorFrameId(id));
+    if (!FRAME_KINDS.has(kind) || !validId || frames.has(id) || !data || !isBounds(data.bounds)) {
       keepWithCloseOnly(host, iframe, data?.dirty !== false);
       continue;
     }
     const state: FrameState = {
+      id,
       kind: kind as FrameKind,
       url: typeof data.url === 'string' ? data.url : iframe.src,
       resourceKey: typeof data.resourceKey === 'string' ? data.resourceKey : iframe.src,
@@ -431,11 +490,14 @@ export function adoptMountedFrames(): number {
       dirty: data.dirty === true,
       opener,
       inflight: new Set(),
+      // The front window (highest z-index) counts as used last.
+      lastUsed: Number(host.style.zIndex) || 0,
     };
+    useCounter = Math.max(useCounter, state.lastUsed);
     wireFrame(state);
     attachFrame(state);
     if (data.replace?.opts) requestReplace(state, data.replace.opts, { acknowledged: data.replace.acknowledged === true });
-    if (data.close) requestClose(state.kind, { acknowledged: data.close.acknowledged === true });
+    if (data.close) requestClose(state.id, { acknowledged: data.close.acknowledged === true });
     adopted++;
   }
   // The old instance's reset removed the stylesheet: the chrome needs it
@@ -445,12 +507,12 @@ export function adoptMountedFrames(): number {
   return adopted;
 }
 
-/** The control that opened the handed-over window of `kind`, if it is still in the page. */
-function takeOpener(kind: string): HTMLElement | null {
+/** The control that opened the handed-over window `id`, if it is still in the page. */
+function takeOpener(id: string): HTMLElement | null {
   for (const el of document.querySelectorAll<HTMLElement>(`[${OPENER_ATTR}]`)) {
-    const kinds = (el.getAttribute(OPENER_ATTR) ?? '').split(' ').filter(Boolean);
-    if (!kinds.includes(kind)) continue;
-    const rest = kinds.filter(k => k !== kind);
+    const ids = (el.getAttribute(OPENER_ATTR) ?? '').split(' ').filter(Boolean);
+    if (!ids.includes(id)) continue;
+    const rest = ids.filter(k => k !== id);
     if (rest.length) el.setAttribute(OPENER_ATTR, rest.join(' '));
     else el.removeAttribute(OPENER_ATTR);
     return el.isConnected ? el : null;
@@ -463,11 +525,12 @@ function takeOpener(kind: string): HTMLElement | null {
  *  host is removed only when it was handed over as clean. */
 function keepWithCloseOnly(host: HTMLElement, iframe: HTMLIFrameElement, dirty: boolean): void {
   const label = host.getAttribute('aria-label') ?? 'Companion window';
+  const kind = (host.dataset.kind ?? 'editor') as FrameKind;
   const state: FrameState = {
-    kind: (host.dataset.kind ?? 'editor') as FrameKind, url: iframe.src, resourceKey: iframe.src, label, host, iframe,
+    id: host.dataset.frame ?? kind, kind, url: iframe.src, resourceKey: iframe.src, label, host, iframe,
     bounds: { left: 0, top: 0, width: 0, height: 0 },
     cleanupGestures: () => {}, onKeydown: () => {}, onViewportResize: () => {}, onFocusIn: () => {},
-    replacementPending: false, ready: true, dirty, opener: null, inflight: new Set(),
+    replacementPending: false, ready: true, dirty, opener: null, inflight: new Set(), lastUsed: 0,
   };
   const titlebar = h('div', { class: 'crev-eo-titlebar' },
     h('div', { class: 'crev-eo-titlebar-label' }, label),
@@ -488,11 +551,12 @@ function keepWithCloseOnly(host: HTMLElement, iframe: HTMLIFrameElement, dirty: 
 
 // ── Construction ──────────────────────────────────────────────
 
-function createFrame(opts: MountFrameOptions, bounds: Bounds): FrameState {
+function createFrame(opts: MountFrameOptions, bounds: Bounds, id: string = opts.kind): FrameState {
   const host = h('div', {
-    id: HOST_ID_PREFIX + opts.kind,
+    id: HOST_ID_PREFIX + id,
     class: 'crev-eo-host',
     'data-kind': opts.kind,
+    'data-frame': id,
     role: 'dialog',
     'aria-modal': 'false', // multiple overlays can be open; not modal
     'aria-label': opts.label,
@@ -508,6 +572,7 @@ function createFrame(opts: MountFrameOptions, bounds: Bounds): FrameState {
   const iframe = createIframe(opts.url, opts.label);
   host.appendChild(iframe);
   const state: FrameState = {
+    id,
     kind: opts.kind,
     url: opts.url,
     resourceKey: opts.resourceKey ?? opts.url,
@@ -523,6 +588,7 @@ function createFrame(opts: MountFrameOptions, bounds: Bounds): FrameState {
     dirty: false,
     opener: null,
     inflight: new Set(),
+    lastUsed: ++useCounter,
   };
   wireFrame(state);
   return state;
@@ -532,7 +598,7 @@ function createFrame(opts: MountFrameOptions, bounds: Bounds): FrameState {
  *  iframe (which is never moved: that would reload it). Used for a new frame
  *  and for one adopted from a previous instance (adoptMountedFrames). */
 function wireFrame(state: FrameState): void {
-  const { kind, host, iframe, label } = state;
+  const { id, host, iframe, label } = state;
   // Titlebar has `cursor: grab` (set in content-overlay.css), which is
   // the standard desktop-OS affordance for "you can drag this". A
   // native `title="Drag to move"` would paint a redundant tooltip
@@ -542,7 +608,7 @@ function wireFrame(state: FrameState): void {
     class: 'crev-eo-btn crev-eo-max',
     title: maximized ? 'Restore' : 'Maximize',
     'aria-label': `${maximized ? 'Restore' : 'Maximize'} ${label}`,
-    onClick: () => toggleMaximize(kind),
+    onClick: () => toggleMaximize(id),
   });
   maxBtn.innerHTML = maximized ? ICON_ARROWS_IN_SIMPLE : ICON_ARROWS_OUT_SIMPLE;
   const titlebar = h('div', { class: 'crev-eo-titlebar' },
@@ -555,7 +621,7 @@ function wireFrame(state: FrameState): void {
       class: 'crev-eo-btn crev-eo-close',
       title: withShortcut('Close', 'frame.close'),
       'aria-label': `Close ${label}`,
-      onClick: () => requestClose(kind),
+      onClick: () => requestClose(id),
     }, svg(ICON_X)),
   );
 
@@ -586,15 +652,15 @@ function wireFrame(state: FrameState): void {
   // focusin on the host. Without this, a buried frame stayed buried even
   // after the user clicked into it. Added by attachFrame.
   state.onFocusIn = () => {
-    if (frames.get(kind) === state) focus(state);
+    if (frames.get(id) === state) focus(state);
   };
   const dragCleanup = wireDrag(state, titlebar);
   const resizeCleanups = resizeHandles.map(({ el, dir }) => wireResize(state, el, dir));
   state.cleanupGestures = () => { dragCleanup(); for (const c of resizeCleanups) c(); };
   state.onKeydown = (e: KeyboardEvent) => {
     // Escape closes only the focused frame — multiple can be open
-    if (matchesShortcut(e, 'frame.close') && frames.get(kind) === state && isFocused(state)) {
-      requestClose(kind);
+    if (matchesShortcut(e, 'frame.close') && frames.get(id) === state && isFocused(state)) {
+      requestClose(id);
       e.stopPropagation();
     }
   };
@@ -604,8 +670,14 @@ function wireFrame(state: FrameState): void {
       state.restoreBounds = fitFrameBounds(state.restoreBounds, viewport);
       state.bounds = maximizedFrameBounds(viewport);
     } else {
-      state.bounds = fitFrameBounds(state.bounds, viewport);
-      persistBounds(state.kind, state.bounds);
+      // Repaired for this page size only: the stored placement is the
+      // user's, and a wider page gets it back on the next open.
+      // From the chosen size, so a page that was narrow for a moment gives
+      // the window its size back.
+      const wanted = { ...state.bounds, ...(state.squeezed ?? {}) };
+      state.bounds = fitFrameBounds(wanted, viewport, minWidthFor(state.kind));
+      state.squeezed = state.bounds.width < wanted.width || state.bounds.height < wanted.height
+        ? { width: wanted.width, height: wanted.height } : undefined;
     }
     applyBounds(state);
     updateOverlayBlockState();
@@ -691,12 +763,27 @@ function createIframe(url: string, label: string): HTMLIFrameElement {
   return iframe;
 }
 
-function updateFrameLabel(state: FrameState, label: string): void {
+/** The window's title (and, from a self-titled window, the hover text of the
+ *  title: the IDs its name leaves out; `undefined` keeps the current one). */
+/** The title bar's hover text: the label, then the parts of the hint it
+ *  does not already say ("Board report · Extended expression · board_report_page · RID 39…"). */
+export function frameLabelTitle(label: string, hint: string): string {
+  const said = new Set(label.split(' · '));
+  const extra = hint.split(' · ').filter(p => p && !said.has(p));
+  return extra.length ? `${label} · ${extra.join(' · ')}` : label;
+}
+
+function updateFrameLabel(state: FrameState, label: string, hint?: string): void {
   state.label = label;
   state.host.setAttribute('aria-label', label);
   state.iframe.setAttribute('title', label);
   const title = state.host.querySelector<HTMLElement>('.crev-eo-titlebar-label');
-  if (title) title.textContent = label;
+  if (title) {
+    title.textContent = label;
+    if (hint !== undefined) {
+      if (hint) title.title = frameLabelTitle(label, hint); else title.removeAttribute('title');
+    }
+  }
   const max = state.host.querySelector<HTMLElement>('.crev-eo-max');
   if (max) max.setAttribute('aria-label', `${state.restoreBounds ? 'Restore' : 'Maximize'} ${label}`);
   const close = state.host.querySelector<HTMLElement>('.crev-eo-close');
@@ -719,7 +806,7 @@ function activateFrame(state: FrameState, activation?: FrameActivation): void {
 }
 
 function replaceFrame(state: FrameState, opts: MountFrameOptions): void {
-  if (frames.get(state.kind) !== state) return;
+  if (frames.get(state.id) !== state) return;
   const nextIframe = createIframe(opts.url, opts.label);
   state.iframe.replaceWith(nextIframe);
   state.iframe = nextIframe;
@@ -733,12 +820,15 @@ function replaceFrame(state: FrameState, opts: MountFrameOptions): void {
 }
 
 function requestReplace(state: FrameState, opts: MountFrameOptions, resume?: { acknowledged: boolean }): void {
+  // Forward first: the window may ask about its unsaved changes, and that
+  // prompt must not open behind the window the launch came from.
+  if (!resume && frames.get(state.id) === state) focus(state);
   state.pendingReplacement = opts;
   if (state.replacementPending) return;
   state.replacementPending = true;
   requestFramePermission(state, 'replace', (allowed) => {
     state.replacementPending = false;
-    if (!allowed || frames.get(state.kind) !== state) {
+    if (!allowed || frames.get(state.id) !== state) {
       state.pendingReplacement = undefined;
       return;
     }
@@ -748,10 +838,62 @@ function requestReplace(state: FrameState, opts: MountFrameOptions, resume?: { a
   }, resume);
 }
 
+/** The window whose frame has focus in the page, if any. */
+function focusedFrame(): FrameState | undefined {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLIFrameElement)) return undefined;
+  for (const f of frames.values()) if (f.iframe === active) return f;
+  return undefined;
+}
+
+/** The width a window opened from `origin` wants: an editor beside an editor
+ *  as wide as that one (both editor windows open at the same width), any
+ *  other window its own stored or default width. */
+function desiredSize(kind: FrameKind, origin: FrameState, stored: Bounds | null, defaults: { width: number; height: number }): { width: number; height: number } {
+  if (kind === 'editor' && origin.kind === 'editor') return { width: (origin.splitFrom ?? origin.bounds).width, height: origin.bounds.height };
+  return { width: stored?.width ?? defaults.width, height: stored?.height ?? defaults.height };
+}
+
+/** Where a window opened or reused from `origin` goes (placeBeside). A
+ *  split moves the origin into its column (remembered in splitFrom, not
+ *  stored); an origin that was split earlier gets its own bounds back first
+ *  when the page now has room for both. Placements made here are never
+ *  stored: only the user's own dragging and resizing are. */
+function placeFor(kind: FrameKind, origin: FrameState, desired: { width: number; height: number }, stored: Bounds | null): Bounds {
+  const viewport = currentViewport();
+  if (origin.splitFrom && !origin.restoreBounds) {
+    const roomy = placeBeside(fitFrameBounds(origin.splitFrom, viewport, minWidthFor(origin.kind)), desired, viewport, stored);
+    if (!roomy.origin) {
+      origin.bounds = fitFrameBounds(origin.splitFrom, viewport, minWidthFor(origin.kind));
+      origin.splitFrom = undefined;
+      applyBounds(origin);
+      return fitFrameBounds(roomy.bounds, viewport, minWidthFor(kind));
+    }
+  }
+  const placed = placeBeside(origin.bounds, desired, viewport, stored);
+  if (placed.origin && !origin.restoreBounds) {
+    origin.splitFrom ??= { ...origin.bounds };
+    origin.bounds = placed.origin;
+    origin.squeezed = undefined;
+    applyBounds(origin);
+  }
+  return fitFrameBounds(placed.bounds, viewport, minWidthFor(kind));
+}
+
+function placeFrameBeside(state: FrameState, origin: FrameState): void {
+  if (state.restoreBounds) return; // maximized: the user chose the whole page
+  state.bounds = placeFor(state.kind, origin, desiredSize(state.kind, origin, state.bounds, state.bounds), null);
+  state.squeezed = undefined;
+  applyBounds(state);
+  updateOverlayBlockState();
+}
+
 function focus(state: FrameState): void {
+  state.lastUsed = ++useCounter;
   // Highest z among the open frames; old top moves down by 1.
+  // The others keep their order of use below it.
   let maxZ = MAX_Z - frames.size;
-  for (const f of frames.values()) {
+  for (const f of [...frames.values()].sort((a, b) => a.lastUsed - b.lastUsed)) {
     if (f === state) continue;
     f.host.style.zIndex = String(maxZ);
     maxZ++;
@@ -780,7 +922,8 @@ function isFocused(state: FrameState): boolean {
 // shortcut only works when the iframe DOESN'T have focus.
 function onFrameMessage(e: MessageEvent): void {
   const msg = e.data as { type?: string } | undefined;
-  for (const [kind, state] of frames) {
+  for (const [id, state] of frames) {
+    const kind = state.kind;
     if (state.iframe.contentWindow === e.source) {
       if (msg?.type === 'CREV_FRAME_READY') {
         state.ready = true;
@@ -790,16 +933,68 @@ function onFrameMessage(e: MessageEvent): void {
       } else if (msg?.type === 'CREV_FRAME_DIRTY') {
         state.dirty = (msg as { dirty?: unknown }).dirty === true;
       } else if (msg?.type === 'CREV_OVERLAY_CLOSE_PLEASE') {
-        requestClose(kind);
+        requestClose(id);
       } else if (msg?.type === 'CREV_FRAME_TITLE' && SELF_TITLED_KINDS.has(kind)) {
-        const label = (msg as { label?: unknown }).label;
-        if (typeof label === 'string' && label.trim()) updateFrameLabel(state, label.trim().slice(0, MAX_TITLE_LENGTH));
+        const { label, hint } = msg as { label?: unknown; hint?: unknown };
+        if (typeof label === 'string' && label.trim()) updateFrameLabel(state, label.trim().slice(0, MAX_TITLE_LENGTH), typeof hint === 'string' ? hint.slice(0, MAX_TITLE_LENGTH) : '');
+      } else if (msg?.type === EDITOR_OPEN_MESSAGE && kind === 'editor') {
+        openFromEditor(state, msg);
+      } else if (msg?.type === EDITOR_BACK_MESSAGE && kind === 'editor') {
+        const from = editorNavigationFrom((msg as { from?: unknown }).from);
+        if (from) goBackFrom(state, from);
       }
       return;
     }
   }
 }
 window.addEventListener('message', onFrameMessage);
+
+/** An editor window asks to open the code a reference in it points to
+ *  (editor.ts). The page knows which window asked: the launch goes beside
+ *  it, and the new window links back to it. */
+export const EDITOR_OPEN_MESSAGE = 'CREV_EDITOR_OPEN';
+/** An editor window's back link: bring the window it came from forward, at
+ *  the calling line. */
+export const EDITOR_BACK_MESSAGE = 'CREV_EDITOR_BACK';
+
+const RID_RE = /^-?\d{1,20}$/;
+
+function openFromEditor(state: FrameState, msg: unknown): void {
+  const m = msg as { rid?: unknown; property?: unknown; from?: unknown };
+  if (typeof m.rid !== 'string' || !RID_RE.test(m.rid)) return;
+  const property = typeof m.property === 'string' && m.property.length <= 100 ? m.property : undefined;
+  // The origin is the asking window, whatever the message says.
+  const from = editorNavigationFrom({ ...(m.from && typeof m.from === 'object' ? m.from : {}), frame: state.id });
+  sendFireForget({
+    type: 'OPEN_EDITOR', rid: m.rid,
+    ...(property ? { property } : {}),
+    beside: state.id,
+    ...(from ? { from } : {}),
+  });
+}
+
+/** The back link: the editor window that shows the calling object, brought
+ *  forward with the caret on the calling line. When it was closed or shows
+ *  something else now, the calling object opens beside this window. */
+function goBackFrom(state: FrameState, from: NonNullable<ReturnType<typeof editorNavigationFrom>>): void {
+  const shows = (f: FrameState | undefined) => !!f && f !== state && f.kind === 'editor' && f.resourceKey.endsWith(`:${from.rid}`);
+  const target = [frames.get(from.frame), ...frames.values()].find(shows);
+  if (target) {
+    activateFrame(target, {
+      type: 'editor', rid: from.rid,
+      ...(from.property ? { property: from.property } : {}),
+      ...(from.line ? { scrollToLine: from.line } : {}),
+    });
+    focus(target);
+    return;
+  }
+  sendFireForget({
+    type: 'OPEN_EDITOR', rid: from.rid,
+    ...(from.property ? { property: from.property } : {}),
+    ...(from.line ? { scrollToLine: from.line } : {}),
+    beside: state.id,
+  });
+}
 
 /** Ask the iframe whether it is safe to close or replace its content.
  *
@@ -857,7 +1052,9 @@ function requestFramePermission(state: FrameState, purpose: InflightAsk['purpose
   handshakes.add(cancel);
   state.inflight.add(ask);
   window.addEventListener('message', onMsg);
-  if (!resume) state.iframe.contentWindow?.postMessage({ type: 'CREV_OVERLAY_CLOSE_REQUEST' }, extensionOrigin());
+  // A replacement says so: the window then asks about replacing its content,
+  // not about closing.
+  if (!resume) state.iframe.contentWindow?.postMessage({ type: 'CREV_OVERLAY_CLOSE_REQUEST', ...(purpose === 'replace' ? { purpose } : {}) }, extensionOrigin());
 }
 
 /** What the no-answer fallback does: close a frame that never reported unsaved changes, keep one
@@ -874,11 +1071,11 @@ function pageFocusOwner(): HTMLElement | null {
   return el;
 }
 
-function requestClose(kind: FrameKind, resume?: { acknowledged: boolean }): void {
-  const state = frames.get(kind);
+function requestClose(id: string, resume?: { acknowledged: boolean }): void {
+  const state = frames.get(id);
   if (!state) return;
   requestFramePermission(state, 'close', (allowed) => {
-    if (allowed) unmountFrameOverlay(kind);
+    if (allowed && frames.get(id) === state) unmountFrameOverlay(id);
   }, resume);
 }
 
@@ -965,7 +1162,11 @@ function wireDrag(state: FrameState, handle: HTMLElement): () => void {
       }
     }
     removeGhost();
-    persistBounds(state.kind, state.bounds);
+    state.splitFrom = undefined;
+    // A snap is a size the user chose; a plain move keeps the chosen size
+    // (the page may have forced the window smaller than that).
+    if (pendingSnap) state.squeezed = undefined;
+    persistBounds(state);
     state.host.classList.remove('crev-eo--dragging');
     state.iframe.style.pointerEvents = '';
     // Final position may differ from the last `onMove` tick (snap
@@ -1008,6 +1209,7 @@ function wireResize(state: FrameState, handle: HTMLElement, dir: ResizeDir): () 
       e.clientX - startX,
       e.clientY - startY,
       currentViewport(),
+      minWidthFor(state.kind),
     );
     applyBounds(state);
     updateOverlayBlockState();
@@ -1015,6 +1217,7 @@ function wireResize(state: FrameState, handle: HTMLElement, dir: ResizeDir): () 
 
   const finish = () => {
     if (!resizing) return;
+    state.splitFrom = undefined;
     resizing = false;
     if (pointerId != null) {
       try { handle.releasePointerCapture(pointerId); } catch { /* already released */ }
@@ -1023,7 +1226,8 @@ function wireResize(state: FrameState, handle: HTMLElement, dir: ResizeDir): () 
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', finish);
     document.removeEventListener('pointercancel', finish);
-    persistBounds(state.kind, state.bounds);
+    state.squeezed = undefined;
+    persistBounds(state);
     state.host.classList.remove('crev-eo--resizing');
     state.iframe.style.pointerEvents = '';
     updateOverlayBlockState();
@@ -1063,8 +1267,8 @@ function applyBounds(state: FrameState): void {
 /** Toggle a frame between its current size and (near-)full viewport. The
  *  pre-maximize bounds are remembered for restore. Not persisted — maximize is
  *  a transient view state, so reopening uses the last manually-sized bounds. */
-function toggleMaximize(kind: FrameKind): void {
-  const state = frames.get(kind);
+function toggleMaximize(id: string): void {
+  const state = frames.get(id);
   if (!state) return;
   const btn = state.host.querySelector<HTMLElement>('.crev-eo-max');
   if (state.restoreBounds) {
@@ -1081,37 +1285,59 @@ function toggleMaximize(kind: FrameKind): void {
 
 // ── Bounds persistence ────────────────────────────────────────
 
-/** Last placement of a window kind. Extension storage is closed to content
+/** The placement slot a window stores under: the second editor window has
+ *  its own (handlers/page-prefs.ts); every other window the kind's. */
+function boundsSlot(kind: FrameKind, id: string): { slot?: number } {
+  return kind === 'editor' && editorSlot(id) === 2 ? { slot: 2 } : {};
+}
+
+/** Last placement of a window. Extension storage is closed to content
  *  scripts (storage-access.ts): the worker answers this one value
- *  (handlers/page-prefs.ts). */
-async function readBounds(opts: MountFrameOptions): Promise<Bounds> {
+ *  (handlers/page-prefs.ts). A second editor window opened from another
+ *  (`beside`: that window's bounds) goes beside it, or keeps its own last
+ *  placement when that does not cover the first (frame-geometry.ts). */
+async function readBounds(opts: MountFrameOptions, id: string = opts.kind, beside?: FrameState): Promise<{ bounds: Bounds; size: { width: number; height: number } }> {
+  let stored: Bounds | null = null;
   try {
-    const res = await sendRequest<Extract<InspectorMessage, { type: 'FRAME_BOUNDS_DATA' }>>({ type: 'FRAME_BOUNDS_GET', kind: opts.kind });
-    const b = res?.type === 'FRAME_BOUNDS_DATA' ? res.bounds : null;
-    if (b) {
-      const restored = fitFrameBounds(b, currentViewport());
-      if (restored.left !== b.left || restored.top !== b.top
-          || restored.width !== b.width || restored.height !== b.height) {
-        persistBounds(opts.kind, restored);
-      }
-      return restored;
-    }
+    const res = await sendRequest<Extract<InspectorMessage, { type: 'FRAME_BOUNDS_DATA' }>>({ type: 'FRAME_BOUNDS_GET', kind: opts.kind, ...boundsSlot(opts.kind, id) });
+    stored = res?.type === 'FRAME_BOUNDS_DATA' ? res.bounds : null;
   } catch (e) {
     log.swallow('overlay:readBounds', e);
   }
+  // The origin may have closed or been dragged while the bounds were read.
+  const defaults = { width: opts.defaultWidth, height: opts.defaultHeight };
+  const size = openFrameSize(stored, defaults);
+  if (stored) stored = { ...stored, ...size };
+  if (beside && frames.get(beside.id) === beside) {
+    // Placed beside another window: that is the size it was given.
+    const placed = placeFor(opts.kind, beside, desiredSize(opts.kind, beside, stored, defaults), stored);
+    return { bounds: placed, size: { width: placed.width, height: placed.height } };
+  }
+  // Fitted to this page only; the stored placement stays as the user left it.
+  if (stored) return { bounds: fitFrameBounds(stored, currentViewport(), minWidthFor(opts.kind)), size };
   // Stagger when multiple frames are already open so a second/third overlay
   // doesn't land exactly on top of the first one. Persisted bounds take over
   // on subsequent opens — this only matters the very first time per kind.
   const offset = frames.size * 28;
-  return centeredFrameBounds(opts.defaultWidth, opts.defaultHeight, currentViewport(), offset);
+  return { bounds: centeredFrameBounds(opts.defaultWidth, opts.defaultHeight, currentViewport(), offset), size };
 }
 
-const persistTimers = new Map<FrameKind, ReturnType<typeof setTimeout>>();
-function persistBounds(kind: FrameKind, bounds: Bounds): void {
-  const prev = persistTimers.get(kind);
+/** Narrowest a window of this kind may be. */
+function minWidthFor(kind: FrameKind): number | undefined {
+  return kind === 'codesearch' ? CODE_SEARCH_MIN_WIDTH : undefined;
+}
+
+const persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
+/** Stores where the window is, at the size the user chose: never a size
+ *  the page forced smaller. */
+function persistBounds(state: FrameState): void {
+  persistBoundsOf(state.kind, state.id, { ...state.bounds, ...(state.squeezed ?? {}) });
+}
+function persistBoundsOf(kind: FrameKind, id: string, bounds: Bounds): void {
+  const prev = persistTimers.get(id);
   if (prev) clearTimeout(prev);
-  persistTimers.set(kind, setTimeout(() => {
-    persistTimers.delete(kind);
-    sendFireForget({ type: 'FRAME_BOUNDS_SAVE', kind, bounds: { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height } });
+  persistTimers.set(id, setTimeout(() => {
+    persistTimers.delete(id);
+    sendFireForget({ type: 'FRAME_BOUNDS_SAVE', kind, ...boundsSlot(kind, id), bounds: { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height } });
   }, 400));
 }

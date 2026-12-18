@@ -67,8 +67,11 @@ export function mayHoldKeepAlivePort(sender: chrome.runtime.MessageSender | unde
  * restarted worker keeps it; it is written only when a record's set of
  * objects changed, at most once per tick.
  *
- * Only an object window frame (an extension page under `objectview/`) is
- * recorded; any other frame, a page or an unknown sender has no record.
+ * Only an object window frame (an extension page under `objectview/`) and
+ * the code windows (`editor/`, `studio/`, `codesearch/`: what their code
+ * read STUDIO_FETCH_CODE returned) are recorded; a code window's record
+ * counts only for the code save (`frameMayWrite` kinds). Any other frame, a
+ * page or an unknown sender has no record.
  *
  * What it protects against: a window writing an object the worker never
  * served to it, an object served to another window or tab, or an object on
@@ -93,12 +96,26 @@ export interface FrameSender { tabId?: number; frameId?: number; documentId?: st
 
 /** The object window page: `<extension origin>/objectview/…`. */
 const OBJECT_WINDOW_URL = /^[a-z-]+:\/\/[^/]+\/objectview\//;
+/** The code windows (Extended Code editor, Studio, code search): recorded
+ *  only for the code save (SAVE_PROPERTY), never for the object writes. */
+const CODE_WINDOW_URL = /^[a-z-]+:\/\/[^/]+\/(editor|studio|codesearch)\//;
 const RID_TEXT = /^\d{1,20}$/;
+
+/** Which recorded window a frame is: an object window, a code window, or
+ *  neither (no record). */
+export type FrameWindowKind = 'object' | 'code';
+
+function windowKindOf(s: FrameSender): FrameWindowKind | null {
+  if (typeof s.url !== 'string') return null;
+  if (OBJECT_WINDOW_URL.test(s.url)) return 'object';
+  if (CODE_WINDOW_URL.test(s.url)) return 'code';
+  return null;
+}
 
 /** `<tab>|f:<frame>|` — the prefix of every record of one frame. */
 function framePrefix(s: FrameSender): string | null {
   if (s.tabId == null || s.frameId == null) return null;
-  if (typeof s.url !== 'string' || !OBJECT_WINDOW_URL.test(s.url)) return null;
+  if (!windowKindOf(s)) return null;
   return `${s.tabId}|f:${s.frameId}|`;
 }
 
@@ -189,8 +206,12 @@ export async function noteFrameServed(sender: FrameSender, environment: string, 
 }
 
 /** May the window in `sender` write `rid` on `environment`? Only an object
- *  the worker served to that window document there. */
-export async function frameMayWrite(sender: FrameSender, environment: string, rid: string): Promise<boolean> {
+ *  the worker served to that window document there, and only a window of
+ *  one of `kinds` (default: object windows; the code save also accepts the
+ *  code windows, which are served by STUDIO_FETCH_CODE). */
+export async function frameMayWrite(sender: FrameSender, environment: string, rid: string, kinds: readonly FrameWindowKind[] = ['object']): Promise<boolean> {
+  const kind = windowKindOf(sender);
+  if (!kind || !kinds.includes(kind)) return false;
   const key = frameKey(sender, environment);
   if (!key || typeof rid !== 'string') return false;
   await loadFrameServed();

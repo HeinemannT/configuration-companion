@@ -66,9 +66,26 @@ export interface ToolDataMap {
     objectRid: string;
     property: string;
     language: 'extended' | 'html' | 'css' | 'javascript';
-    code: string;
+    /** Total characters and lines of the stored source. */
     charCount: number;
+    lineCount: number;
+    /** Returned range: characters [offset, endOffset), lines startLine–endLine. */
+    offset: number;
+    endOffset: number;
+    startLine: number;
+    endLine: number;
+    /** True when this one result holds the whole source. */
     complete: boolean;
+    /** True when nothing follows the returned range. */
+    reachedEnd: boolean;
+    /** Offset for the next read_code call; present only when more follows. */
+    nextOffset?: number;
+    /** Content hash of the whole stored source; pass it back with the next
+     *  offset so a source changed in between is noticed. */
+    sourceHash?: string;
+    /** Plain instruction: what was returned and how to read the rest. */
+    note?: string;
+    code: string;
   };
   read_type: {
     requestedType: string;
@@ -172,6 +189,11 @@ export interface ToolDataMap {
     log: string;
     hasWarning: boolean;
     complete: boolean;
+    /** Present only when the log was cut. */
+    logCharCount?: number;
+    logLineCount?: number;
+    returnedChars?: number;
+    note?: string;
   };
 }
 

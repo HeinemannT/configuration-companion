@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { renderContext, envelopeTypes, envelopeLangs } from '../context';
+import { renderContext, envelopeTypes, envelopeLangs, SLOT_INLINE_CAP } from '../context';
 import type { AiContextEnvelope } from '../types';
 
 function env(over: Partial<AiContextEnvelope> = {}): AiContextEnvelope {
@@ -61,7 +61,7 @@ describe('renderContext', () => {
   });
 
   it('marks an oversized slot body truncated', () => {
-    const big = 'x'.repeat(7000);
+    const big = 'x'.repeat(SLOT_INLINE_CAP + 1000);
     const out = renderContext(env({
       sources: [{
         kind: 'editor',
@@ -70,7 +70,10 @@ describe('renderContext', () => {
       }],
     }));
     expect(out).toContain('truncated="true"');
-    expect(out).toContain('(slot truncated — use read_object for the full body)');
+    expect(out).toContain(`only the first ${SLOT_INLINE_CAP} of ${SLOT_INLINE_CAP + 1000} characters are shown`);
+    expect(out).toContain(`call read_code with ref "1", refType "rid", property "expression" and offset ${SLOT_INLINE_CAP}`);
+    expect(out).toContain('unsaved changes in the editor are not in it');
+    expect(out).not.toContain('read_object');
   });
 
   it('escapes attribute-hostile characters in identity strings', () => {

@@ -8,6 +8,7 @@ import type { BmpObject, InspectorMessage } from './lib/types';
 import { isRidShaped } from './lib/rid-shape';
 import { extractEditPageContext } from './lib/edit-page-context';
 import { extractFiberObjects, type ObjectFiber } from './lib/fiber-objects';
+import { extractInputMembers } from './lib/input-members';
 
 function post(payload: InspectorMessage) {
   document.dispatchEvent(new CustomEvent('crev-interceptor', { detail: payload }));
@@ -34,6 +35,16 @@ document.addEventListener('crev-content', ((event: CustomEvent) => {
     } catch {
       // React internals are page-owned and may be malformed or change shape.
       // Never let inspection failures escape into the host page's MAIN world.
+    }
+  }
+
+  if (msg?.type === 'EXTRACT_INPUT_MEMBERS') {
+    // Inspect: which rendered button, label or input belongs to which member
+    // of an input view (lib/input-members.ts). Answered in this dispatch.
+    try {
+      post({ type: 'INPUT_MEMBERS', views: extractInputMembers() });
+    } catch {
+      // Page-owned React internals: a failure leaves the members unbadged.
     }
   }
 

@@ -19,6 +19,7 @@
  */
 import type { BmpObject, EditPageContext } from './types';
 import { isRidShaped } from './rid-shape';
+import { MAX_MEMBERS, MAX_VIEWS, type InputMemberFact, type InputViewMembers } from './input-members';
 
 // Re-exported so existing importers (`handlers/objects.ts`) keep a stable path;
 // the definition lives once in `rid-shape.ts`, shared with the MAIN-world producer.
@@ -28,7 +29,48 @@ export type InterceptorMsg =
   | { type: 'OBJECTS_DISCOVERED'; objects: BmpObject[] }
   | { type: 'PAGE_CONTEXT'; rid?: string; tabRid?: string }
   | { type: 'EDIT_PAGE_CONTEXT'; context?: EditPageContext }
-  | { type: 'BMP_SIGNALS_RESULT'; signals: string[] };
+  | { type: 'BMP_SIGNALS_RESULT'; signals: string[] }
+  | { type: 'INPUT_MEMBERS'; views: InputViewMembers[] };
+
+/** Members of all views of one report together (any page script can send
+ *  one; the worker confirms each member against its view before a read). */
+export const MAX_REPORTED_MEMBERS = 400;
+
+/** The member join from the interceptor: bounded, every RID rid-shaped,
+ *  paths of small indexes. A malformed member is dropped, not trusted. */
+function parseInputMembers(value: unknown): InputViewMembers[] | null {
+  if (!Array.isArray(value)) return null;
+  const views: InputViewMembers[] = [];
+  let total = 0;
+  for (const entry of value.slice(0, MAX_VIEWS)) {
+    if (total >= MAX_REPORTED_MEMBERS) break;
+    if (typeof entry !== 'object' || entry === null) continue;
+    const raw = entry as Record<string, unknown>;
+    if (!isRidShaped(raw.viewRid) || !Array.isArray(raw.members)) continue;
+    const members: InputMemberFact[] = [];
+    for (const m of raw.members.slice(0, MAX_MEMBERS)) {
+      if (total >= MAX_REPORTED_MEMBERS) break;
+      if (typeof m !== 'object' || m === null) continue;
+      const r = m as Record<string, unknown>;
+      if (!isRidShaped(r.rid) || typeof r.kind !== 'string' || r.kind.length > 40 || typeof r.rendered !== 'boolean') continue;
+      if (r.parentRid !== undefined && !isRidShaped(r.parentRid)) continue;
+      const path = Array.isArray(r.path) && r.path.length <= 24 && r.path.every(i => typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < 10_000)
+        ? r.path as number[] : undefined;
+      const tag = typeof r.tag === 'string' && /^[A-Z][A-Z0-9-]{0,30}$/.test(r.tag) ? r.tag : undefined;
+      members.push({
+        rid: r.rid,
+        ...(r.parentRid ? { parentRid: r.parentRid as string } : {}),
+        kind: r.kind,
+        ...(typeof r.label === 'string' ? { label: r.label.slice(0, 120) } : {}),
+        rendered: r.rendered,
+        ...(path && tag ? { path, tag } : {}),
+      });
+      total++;
+    }
+    views.push({ viewRid: raw.viewRid, members });
+  }
+  return views;
+}
 
 function hasRidShapedRid(v: unknown): v is { rid: string } {
   return typeof v === 'object' && v !== null && isRidShaped((v as { rid?: unknown }).rid);
@@ -161,6 +203,11 @@ export function parseInterceptorMessage(detail: unknown): InterceptorMsg | null 
         ...(fields === undefined ? {} : { fields }),
       },
     };
+  }
+
+  if (d.type === 'INPUT_MEMBERS') {
+    const views = parseInputMembers(d.views);
+    return views ? { type: 'INPUT_MEMBERS', views } : null;
   }
 
   if (d.type === 'BMP_SIGNALS_RESULT') {

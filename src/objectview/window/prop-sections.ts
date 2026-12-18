@@ -58,6 +58,8 @@ export interface SectionRow {
   reason?: string;
   /** Raw read value (built-ins). */
   value?: PropValue;
+  /** Display names of a built-in choice's values, by value. */
+  optionLabels?: Readonly<Record<string, string>>;
 }
 
 export interface PropSection {

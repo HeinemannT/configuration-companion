@@ -8,7 +8,8 @@ import {
   buildAtlasRouteRowsEc, heldRequests, parseAtlasHeld, parseAtlasHeldCounts, parseAtlasObject, parseAtlasProperties, parseAtlasRouteRows,
 } from '../atlas-ec';
 import { edgesBetween, fillText, findRoutes, findTypes, gridOrder, plainClassName, routeEc, routeLabel, typeName } from '../model';
-import { addUsage, groupHits, noUsage, propsRead, readUsage, usageCounts } from '../usage';
+import { addUsage, copyAction, copyHeadline, groupHits, noUsage, propsRead, readUsage, usageCounts } from '../usage';
+import type { CodeIndexStatus } from '../../messages';
 import { SCRIPT_LIMITS } from '../../script-kinds';
 
 const link = (fqn: string, className: string, label: string) => `${fqn}\u0003${className}\u0003${label}\u0004`;
@@ -251,6 +252,44 @@ describe('Atlas usage', () => {
     expect(noUsage({ state: 'unavailable' }).canMake).toBe(false);
     expect(noUsage(null).canMake).toBe(false);
     expect(usageCounts(null)).toEqual({});
+  });
+});
+
+describe('Atlas code copy status', () => {
+  const at = new Date(2026, 11, 17, 14, 32).getTime();
+  const st = (more: Partial<CodeIndexStatus>): CodeIndexStatus => ({ environment: 'e', state: 'ready', syncedAt: null, builtAt: null, objects: 0, bytes: 0, pending: 0, version: 1, ...more });
+
+  it('says the state in a few words: none, its date, how far it is, why it stopped', () => {
+    expect(copyHeadline(null)).toBeNull();
+    expect(copyHeadline(st({ state: 'none' }))).toEqual({ text: 'No code copy', tone: 'none' });
+    expect(copyHeadline(st({ state: 'unavailable' }))).toEqual({ text: 'No code copy possible', tone: 'none' });
+    expect(copyHeadline(st({ builtAt: at - 60_000, syncedAt: at }))).toEqual({ text: 'Code copy from 17 Dec 14:32', tone: 'ready' });
+    expect(copyHeadline(st({ state: 'building' }), at)).toEqual({ text: 'Making the copy', tone: 'busy' });
+    expect(copyHeadline(st({ state: 'building', progress: { phase: 'reading', read: 42, toRead: 100 } }), at)!.text).toBe('Making the copy 42 %');
+    expect(copyHeadline(st({ state: 'refreshing', builtAt: at, progress: { phase: 'reading', read: 1, toRead: 4 } }), at)!.text).toBe('Updating the copy 25 %');
+    // Place by place: the share of the whole, never "place 2 of 7".
+    expect(copyHeadline(st({ state: 'building', progress: { phase: 'reading', read: 1, toRead: 4, place: 'Portal', source: 2, sources: 7 } }), at)!.text).toBe('Making the copy 17 %');
+    // Listing: how many objects were found, no share before the reading starts.
+    expect(copyHeadline(st({ state: 'building', progress: { phase: 'listing', read: 0, toRead: 0, listed: 3613, source: 7, sources: 16 } }), at)!.text).toBe('Listing objects: 3,613 found');
+    expect(copyHeadline(st({ state: 'building', progress: { phase: 'listing', read: 0, toRead: 0 } }), at)!.text).toBe('Making the copy');
+    expect(copyHeadline(st({ state: 'building', progress: { phase: 'reading', read: 4, toRead: 4 } }), at)!.text).toBe('Making the copy: writing');
+    expect(copyHeadline(st({ state: 'paused', progress: { phase: 'reading', read: 1, toRead: 4 } }))).toEqual({ text: 'Code copy not complete', tone: 'problem' });
+    expect(copyHeadline(st({ state: 'failed', problem: { kind: 'overload', until: at + 60_000 } }), at)).toEqual({ text: 'The server is overloaded', tone: 'problem' });
+    expect(copyHeadline(st({ state: 'failed' }))!.text).toBe('The copy could not be made');
+    expect(copyHeadline(st({ problem: { kind: 'not-listed', sources: ['Portal'] }, builtAt: at }))!.tone).toBe('problem');
+  });
+
+  it('offers what fits the state: make, resume or update; nothing while one runs', () => {
+    expect(copyAction(st({ state: 'none' }))).toBe('make');
+    expect(copyAction(st({ state: 'paused' }))).toBe('resume');
+    expect(copyAction(st({ builtAt: at }))).toBe('update');
+    expect(copyAction(st({ state: 'failed', builtAt: at }))).toBe('update');
+    expect(copyAction(st({ state: 'failed', progress: { phase: 'reading', read: 3, toRead: 9 } }))).toBe('resume');
+    expect(copyAction(st({ state: 'failed' }))).toBe('make');
+    expect(copyAction(st({ state: 'building' }))).toBeNull();
+    expect(copyAction(st({ state: 'refreshing' }))).toBeNull();
+    expect(copyAction(st({ state: 'unavailable' }))).toBeNull();
+    expect(copyAction(null)).toBeNull();
   });
 });
 

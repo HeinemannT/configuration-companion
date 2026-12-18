@@ -6,10 +6,12 @@
  */
 
 import { h } from '../../lib/dom';
+import { tipAttrs } from './prop-tip';
 import { displayValue } from '../../lib/property-editors';
 import type { DraftItem } from './draft';
 import { renderLineDiff, codeSummary } from '../../lib/line-diff';
 import { refDiffLines, type RefDiff } from './reference-edit';
+import { richLossText } from '../../lib/rich-text';
 
 export interface ReviewObject {
   rid: string;
@@ -37,6 +39,8 @@ export interface ReviewEntry {
   /** A dated (Historical) reference: the change takes effect from today.
    *  Data only; the row's glyph says the property is historical. */
   dated?: boolean;
+  /** Rich text: stored markup this save removes, in words. */
+  loss?: string[];
   /** The server's last refusal of this property. */
   problem?: string;
 }
@@ -45,7 +49,7 @@ export interface ReviewContent {
   title: string;
   body: Node[];
   confirmLabel: string;
-  confirmVariant: 'success' | 'danger';
+  confirmVariant: 'primary' | 'danger';
   changesId: boolean;
   /** The rows of `body` as data. */
   entries: ReviewEntry[];
@@ -56,6 +60,8 @@ export interface ReviewContent {
 export interface ReviewDetail {
   refs?: RefDiff;
   dated?: boolean;
+  /** Rich text: stored markup the save removes (richTextLoss), in words. */
+  loss?: string[];
 }
 
 function short(v: string): string {
@@ -75,6 +81,8 @@ export function buildReview(
   problem: (rid: string, prop: string) => string | undefined = () => undefined,
   /** A list-of-references diff, the dated note (reference rows). */
   detail: (rid: string, prop: string) => ReviewDetail | undefined = () => undefined,
+  /** The technical name beside the label (monospace), where it says more. */
+  accessor: (rid: string, prop: string) => string | undefined = () => undefined,
 ): ReviewContent {
   const entries: ReviewEntry[] = [];
   const groups = new Map<string, DraftItem[]>();
@@ -84,12 +92,19 @@ export function buildReview(
   const lists: Node[] = [];
   for (const [rid, list] of groups) {
     const o = object(rid);
+    // The type only where it says more than the name ("Indicator Indicator").
+    const kindSays = o.kind && o.kind.toLowerCase() !== (o.name || '').toLowerCase();
     lists.push(h('div', { class: 'ow-review-obj' },
       h('span', { class: 'ow-review-name' }, o.name || '(unnamed)'),
-      h('span', { class: 'ow-review-kind' }, o.kind)));
-    lists.push(h('div', { class: 'crev-modal-diff-list' }, ...list.map(({ prop, entry }) => {
+      kindSays ? h('span', { class: 'ow-review-kind' }, o.kind) : null));
+    lists.push(h('div', { class: 'crev-modal-diff-list ow-review-list' }, ...list.map(({ prop, entry }) => {
       const key = label(rid, prop);
-      const keyEl = h('span', { class: 'crev-modal-diff-key' }, entry.kind === 'reset' ? `${key} · reset override` : key);
+      const tech = accessor(rid, prop);
+      // Names and values read as text; only the technical name is monospace.
+      // The name carries the window's quick tip (technical name, click copies).
+      const named = h('span', { class: 'ow-review-lbl', ...(tech ? tipAttrs({ accessor: tech }) : {}) }, entry.kind === 'reset' ? `${key} · reset override` : key);
+      const keyEl = h('span', { class: 'crev-modal-diff-key' }, named,
+        tech && tech !== key ? h('code', { class: 'ow-review-acc' }, tech) : null);
       const why = problem(rid, prop);
       if (entry.kind !== 'reset' && isCode(rid, prop)) {
         // An expression shows its actual change as a compact line diff.
@@ -105,9 +120,10 @@ export function buildReview(
       const more = entry.kind === 'reset' ? undefined : detail(rid, prop);
       entries.push({
         rid, prop, label: key, from, to, ...(entry.kind === 'reset' ? { reset: true } : {}),
-        ...(more?.refs ? { refs: more.refs } : {}), ...(more?.dated ? { dated: true } : {}), ...(why ? { problem: why } : {}),
+        ...(more?.refs ? { refs: more.refs } : {}), ...(more?.dated ? { dated: true } : {}), ...(more?.loss?.length ? { loss: more.loss } : {}), ...(why ? { problem: why } : {}),
       });
       const err = why ? h('span', { class: 'ow-review-err' }, `Refused last time: ${why}`) : null;
+      const loss = more?.loss?.length ? h('span', { class: 'ow-review-err ow-review-loss' }, `${richLossText(more.loss)}.`) : null;
       if (more?.refs) {
         // A list of references: what is added and removed, one line each.
         return h('div', { class: 'crev-modal-diff-row ow-review-refs' },
@@ -120,6 +136,7 @@ export function buildReview(
         h('span', { class: 'crev-modal-diff-from' }, from),
         h('span', { class: 'crev-modal-diff-arrow' }, '→'),
         h('span', { class: 'crev-modal-diff-to' }, to),
+        loss,
         err);
     })));
   }
@@ -135,7 +152,8 @@ export function buildReview(
       ...lists,
     ].filter((x): x is HTMLElement => !!x),
     confirmLabel: changesId ? 'Change ID' : 'Save changes',
-    confirmVariant: changesId ? 'danger' : 'success',
+    // Saving is the dialog's primary action; an ID change is the dangerous one.
+    confirmVariant: changesId ? 'danger' : 'primary',
     changesId,
     entries,
   };

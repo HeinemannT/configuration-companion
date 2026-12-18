@@ -29,3 +29,13 @@ export function pickNearestLine(
   }
   return best
 }
+
+/** The line a search landing marks in `code`: the reported line when it still
+ *  holds `text` (or no text is known), else the nearest line that holds it
+ *  (the code moved since the search's copy), else the reported line. */
+export function landingLine(code: string, line: number, text?: string): number {
+  const needle = text?.trim()
+  if (!needle) return line
+  const lines = code.split('\n')
+  return pickNearestLine(i => lines[i - 1] ?? '', lines.length, needle, line) || line
+}

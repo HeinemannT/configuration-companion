@@ -1,10 +1,10 @@
 import { boundCtxForTab, getCtx, type SwContext } from './sw-context';
 import { resolveTabPageContext } from './page-context-resolver';
 import { log } from './logger';
-import { type EditorContext, type ObjectIdentity } from './editor-types';
+import { type EditorContext, type ObjectIdentity, type PageContextHint } from './editor-types';
 import { computeOverrides } from './editor-types';
 import { launchFrame, resolveFrameTargetTabId } from './frame-launcher';
-import type { FrameMountDisposition } from './types';
+import type { EditorNavigationFrom, FrameMountDisposition } from './types';
 import {
   beginEditorLaunchSession,
   failEditorLaunchContext,
@@ -13,6 +13,7 @@ import {
 } from './editor-launch-session';
 import { ENVIRONMENT_CHANGED_ERROR, environmentToken } from './environment';
 import { errorKindOf } from './error-kind';
+import { typeInfo } from './object-window-table';
 
 // ── Public API ────────────────────────────────────────────────────
 
@@ -55,11 +56,16 @@ function resolveContextIdentity(
   contextRid: string | undefined,
   instanceRid: string,
   swCtx: SwContext,
+  hint?: PageContextHint,
 ): ObjectIdentity | undefined {
   if (!contextRid || contextRid === instanceRid) return undefined;
   const cached = swCtx.cache.get(contextRid);
   if (cached?.type || cached?.name) {
     return { rid: contextRid, businessId: cached.businessId ?? '', type: cached.type ?? '', name: cached.name ?? '' };
+  }
+  // The page knew it (its own enrichments).
+  if (hint?.rid === contextRid && (hint.type || hint.name)) {
+    return { rid: contextRid, businessId: hint.businessId ?? '', type: hint.type ?? '', name: hint.name ?? '' };
   }
   // Rid known but identity unresolved — still surface it (rid-only chip).
   return { rid: contextRid, businessId: '', type: '', name: '' };
@@ -69,7 +75,7 @@ export async function openEditorWindow(
   rid: string,
   preferredProperty?: string,
   target?: { tabId?: number; windowId?: number },
-  opts?: { scrollToLine?: number; scrollToText?: string; proposal?: string },
+  opts?: { scrollToLine?: number; scrollToText?: string; proposal?: string; beside?: string; from?: EditorNavigationFrom; pageContext?: PageContextHint },
   requester?: SwContext,
 ) {
   const requestedAt = Date.now();
@@ -108,9 +114,9 @@ export async function openEditorWindow(
   const launchSession = await beginEditorLaunchSession(rid, loadingContext);
   const placeholderStoredAt = Date.now();
 
-  const label = cached?.name
-    ? `${cached.type || 'Object'} · ${cached.name}`
-    : `Editor · ${cached?.businessId || rid}`;
+  // "<name> · Editor"; the window posts its own title once it has read the
+  // object, with the IDs on hover (a RID is no title).
+  const label = `${cached?.name || cached?.businessId || 'Extended Code'} · Editor`;
   const disposition = await launchFrame({
     kind: 'editor',
     path: launchSession.path,
@@ -127,7 +133,9 @@ export async function openEditorWindow(
       scrollToLine: opts?.scrollToLine,
       scrollToText: opts?.scrollToText,
       ...(opts?.proposal ? { proposal: opts.proposal } : {}),
+      ...(opts?.from ? { from: opts.from } : {}),
     },
+    ...(opts?.beside ? { beside: opts.beside } : {}),
     tabId: targetTabId,
   });
   const frameMountedAt = Date.now();
@@ -165,7 +173,7 @@ export async function buildEditorContext(
   rid: string,
   preferredProperty?: string,
   target?: { tabId?: number; windowId?: number },
-  opts?: { scrollToLine?: number; scrollToText?: string; proposal?: string },
+  opts?: { scrollToLine?: number; scrollToText?: string; proposal?: string; pageContext?: PageContextHint; objectType?: string },
   bound?: SwContext,
 ): Promise<EditorContext> {
   await getCtx().settingsReady;
@@ -186,7 +194,12 @@ export async function buildEditorContext(
       // Pass the caller's requested property so it's fetched too — otherwise
       // Edit on e.g. afterExpression / showExpression / initExpression would
       // open `expression` (the property wasn't in the fetched code map).
-      editorData = await client.fetchEditorContext(rid, preferredProperty ? [preferredProperty] : []);
+      // The type's code properties too (when the type is known), in the same
+      // text-only read: the header's property switcher marks the ones with
+      // code without another read.
+      const known = swCtx.cache.get(rid)?.type || opts?.objectType;
+      const extras = [...new Set([...(preferredProperty ? [preferredProperty] : []), ...(known ? typeInfo(known).blocks : [])])];
+      editorData = await client.fetchEditorContext(rid, extras);
     } catch (e) {
       log.swallow('editor:fetchContext', e);
       loadError = e instanceof Error ? e.message : 'Failed to load code from BMP';
@@ -223,18 +236,24 @@ export async function buildEditorContext(
   const hintValid = preferredProperty
     && (Object.prototype.hasOwnProperty.call(instanceCode, preferredProperty)
       || Object.prototype.hasOwnProperty.call(templateCode, preferredProperty));
+  // Without a hint: the first property that holds code (the listed type
+  // properties are present even when empty).
+  const withCode = (m: Record<string, string>) => Object.keys(m).find(k => m[k]?.trim());
   const property = hintValid
     ? preferredProperty!
-    : (Object.keys(instanceCode)[0] ?? Object.keys(templateCode)[0] ?? 'expression');
+    : (withCode(instanceCode) ?? withCode(templateCode) ?? Object.keys(instanceCode)[0] ?? Object.keys(templateCode)[0] ?? 'expression');
 
   // Resolve the EC execution context (`this`). The object the BMP page is
   // currently rendering (`?rid=`) is the real runtime context — for an
   // enterprise detail page that's the enterprise instance, NOT the
   // page/template that `.location` returns. Fall back to `.location`, then
   // (via getExecutionRid) the widget itself.
-  const pageRid = await pageRidPromise;
+  // The page's own answer, when the open came from the page, comes first:
+  // a member opened from its badge and from the input view's card get the
+  // same `this`.
+  const pageRid = opts?.pageContext?.rid ?? await pageRidPromise;
   const executionContextRid = pageRid ?? editorData.locationRid;
-  const executionContext = resolveContextIdentity(executionContextRid, instance.rid, swCtx);
+  const executionContext = resolveContextIdentity(executionContextRid, instance.rid, swCtx, opts?.pageContext);
   if (environmentToken(swCtx) !== environment) throw new Error(ENVIRONMENT_CHANGED_ERROR);
 
   const ctx: EditorContext = {

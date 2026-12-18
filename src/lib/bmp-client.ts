@@ -56,6 +56,8 @@ import { resolveNamespace } from './namespace';
 import { ecResolveTemplate } from './template-link';
 import { EcQueryService } from './ec-query-service';
 import { commandResults, javaMapEntries, parseTypeCatalogue, parseReferenceIdentity, type BmpReferenceFact } from './bmp-type-catalogue';
+import { parseEnumCatalogue } from './enum-catalogue';
+import { flattenBundle } from './property-labels';
 import type { IdentityChangeSet } from './object-identity';
 import { decodeSearchStreams, makeSearchCommand, registerSearchCommand, type SearchAnswer, type SearchCommandOptions } from './search-command';
 import { decodeTreeEvents, laterPackId, makeTreeEventCommand, registerTreeEventCommand, type TreeEventAnswer } from './tree-events';
@@ -1235,6 +1237,36 @@ export class BmpClient {
   async fetchTypeCatalogue(signal?: AbortSignal) {
     const buffer = await this.transport.sendCommands([makeLoadTypeConfigCommand()], 'read', signal);
     return parseTypeCatalogue(commandResults(this.transport.deserializeStream(buffer, 'read', true), 1)[0]);
+  }
+
+  /** The constants of every built-in enum type (enum type → constant names),
+   *  from the same type catalogue read. */
+  async fetchEnumCatalogue(signal?: AbortSignal): Promise<Record<string, string[]>> {
+    const buffer = await this.transport.sendCommands([makeLoadTypeConfigCommand()], 'read', signal);
+    return parseEnumCatalogue(commandResults(this.transport.deserializeStream(buffer, 'read', true), 1)[0]);
+  }
+
+  /**
+   * The server's label bundle (`GET web/i18n?lang=<lang>`): the texts of
+   * BMP's localisation keys, flattened to key → text. Read with the web
+   * session like quickSearch.
+   */
+  async fetchLabelBundle(lang: string, signal?: AbortSignal): Promise<Record<string, string>> {
+    if (!/^[a-z]{2}(?:[-_][A-Za-z]{2,4})?$/.test(lang)) throw new Error(`Invalid language: ${lang}`);
+    await assertHostAccess(this.bmpUrl);
+    const url = new URL(`web/i18n?lang=${encodeURIComponent(lang)}`, this.bmpUrl);
+    const res = await this.transport.sendGoverned('FetchLabelBundle', signal, () => fetch(url.href, {
+      credentials: 'include', headers: { Accept: 'application/json' }, signal,
+    }));
+    if (res.status === 401 || res.status === 403 || res.redirected || (res.url && new URL(res.url).origin !== url.origin)) {
+      throw new Error('Portal login required to read the labels');
+    }
+    if (!res.ok) throw new Error(`Labels could not be read (HTTP ${res.status})`);
+    const contentType = res.headers?.get?.('content-type') ?? '';
+    if (contentType && !contentType.includes('json')) throw new Error('Portal login required to read the labels');
+    const bundle = flattenBundle(await res.json());
+    if (!Object.keys(bundle).length) throw new Error('The server answered with no labels');
+    return bundle;
   }
 
   /** Bounded native ID lookups, using BMP's own IdSpace mapping, not UI roots. */

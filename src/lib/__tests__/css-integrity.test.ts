@@ -38,6 +38,14 @@ const LOAD_BEARING: Array<{ file: string; selector: string; must: string[] }> = 
   // (content-outline.ts, content-current.ts); the sheet keeps them click-through.
   { file: 'src/content-overlay.css',   selector: '.crev-frame',           must: ['pointer-events: none', 'inset: 0'] },
   { file: 'src/content-overlay.css',   selector: '#crev-locate-spot',     must: ['pointer-events: none'] },
+  // Input view member badges sit on (often inside) BMP buttons: position comes from
+  // .crev-label above; these keep the badge to the stub and its code mark, so it
+  // never grows a rail over the button's caption. The card's code never widens it.
+  { file: 'src/content-overlay.css',   selector: '.crev-input-member-label .crev-meta > .crev-sub--code', must: ['display: none'] },
+  // The dot has no room for the code mark; a member with code gets a violet rim instead.
+  { file: 'src/content-overlay.css',   selector: '.crev-label--dot .crev-member-code', must: ['display: none'] },
+  { file: 'src/content-overlay.css',   selector: '.crev-input-member-label.crev-label--dot .crev-stub:has(.crev-member-code)', must: ['#8a3ffc'] },
+  { file: 'src/content-overlay.css',   selector: '#crev-tooltip .ow-code', must: ['overflow: hidden'] },
   // content-blueprint.css — the full-page editing layer
   { file: 'src/content-blueprint.css', selector: '#crev-blueprint-layer', must: ['position:absolute', 'z-index'] },
   // Point and tell: the layer's floor. Its bar, pins, note field and the pointer surface set position and
@@ -57,6 +65,41 @@ const LOAD_BEARING: Array<{ file: string; selector: string; must: string[] }> = 
   // Code Search's summary row is display:flex; without this an empty row hidden by the
   // script still takes 36 px above Recent searches.
   { file: 'src/codesearch/codesearch.css', selector: '.cs-sum[hidden]', must: ['display: none'] },
+  // A reference peek in the Extended Code editor never widens the editor: with lines wrapped, a wider
+  // peek made CodeMirror lock its content at that width and scroll sideways (Steadfast DEV, 2026-12-17).
+  { file: 'src/editor/editor.css', selector: '.cm-ref-peek', must: ['contain: inline-size'] },
+  // In a narrow editor its Open and Object window buttons keep their words on one line.
+  { file: 'src/editor/editor.css', selector: '.cm-ref-peek .acts', must: ['flex: none', 'white-space: nowrap'] },
+  // The property mask's group strip keeps one line: it scrolls sideways, a fade marks the hidden side.
+  { file: 'src/objectview/window/window.css', selector: '.ow-mask-strip', must: ['flex-wrap: nowrap', 'overflow-x: auto'] },
+  { file: 'src/objectview/window/window.css', selector: '.ow-mask-strip.more-r', must: ['mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent)'] },
+  // One label column for all groups, as wide as the longest label within 160–260 px; the values take the rest.
+  { file: 'src/objectview/window/window.css', selector: '.ow-mg-all', must: ['grid-template-columns: [l1] minmax(160px, max-content) [v1] minmax(0, 1fr)'] },
+  { file: 'src/objectview/window/window.css', selector: '.ow-mg, .ow-mg-body, .ow-mg-run, .ow-mg-col, .ow-mr', must: ['grid-template-columns: subgrid'] },
+  // The mask's width decides one or two columns, not the window's.
+  { file: 'src/objectview/window/window.css', selector: '.ow-mask', must: ['container: owm / inline-size'] },
+  // Two columns as two independent stacks: each column one grid item on one line.
+  { file: 'src/objectview/window/window.css', selector: '.ow-mg-run > .ow-mg-col', must: ['grid-column: 1 / 3', 'grid-row: 1'] },
+  { file: 'src/objectview/window/window.css', selector: '.ow-mg-run > .ow-mg-col.c2', must: ['grid-column: 3 / 5'] },
+  // Structure hidden beside the mask: the mask takes the window.
+  { file: 'src/objectview/window/window.css', selector: '.ow[data-dock="off"] .ow-struct, .ow[data-dock="off"] .ow-split', must: ['display: none'] },
+  // Fields in place: a quiet fill at rest; a border only on hover and focus (no jump: the border is always there).
+  { file: 'src/objectview/window/window.css', selector: '.ow-mr :is(.ow-fld, .ow-pbox, .ow-code-peek)', must: ['border: 1px solid transparent', 'background: var(--layer-01)', 'min-height: 26px'] },
+  // A long label wraps to a second line instead of ending in "…".
+  { file: 'src/objectview/window/window.css', selector: '.ow-mr-name', must: ['-webkit-line-clamp: 2', 'overflow-wrap: break-word'] },
+  // A label's clock and overrides dot stay on its last word's line.
+  { file: 'src/objectview/window/window.css', selector: '.ow-mr-tail', must: ['white-space: nowrap'] },
+  // A choice list opened upward sits above its anchor.
+  { file: 'src/objectview/window/window.css', selector: '.ow-pop.up', must: ['top: auto', 'bottom: calc(100% + 4px)'] },
+  // A reference chip gives the object's name priority: the business ID shrinks first ("Organi… org_process_intro_inputs").
+  { file: 'src/objectview/window/window.css', selector: '.ow-ref code', must: ['flex: 0 1000 auto', 'min-width: 0', 'text-overflow: ellipsis'] },
+  { file: 'src/objectview/window/window.css', selector: '.ow-ref > .ow-ref-nm', must: ['flex: 0 1 auto'] },
+  { file: 'src/objectview/window/window.css', selector: '.ow-ref-ed > *', must: ['max-width: 100%'] },
+  { file: 'src/objectview/window/window.css', selector: '.ow-mr-v > .ow-code-row', must: ['flex: 1 1 0'] },
+  // The rich text editor's lists keep their bullets inside the box.
+  { file: 'src/objectview/window/window.css', selector: '.ow-rich-area :is(ul, ol)', must: ['padding-left: 20px'] },
+  // A historical property's clock badge does not touch the property name.
+  { file: 'src/objectview/window/window.css', selector: '.ow-kind.hist', must: ['margin-right: 4px'] },
 ];
 
 function read(p: string): string {
@@ -113,6 +156,14 @@ describe('injected CSS integrity', () => {
       expect(body(`.crev-eo-resize--${dir}`)).toMatch(/top: 14px; bottom: 14px; width: 6px/);
     }
     expect(body('.crev-eo-resize--n')).toMatch(/left: 14px; right: 14px; height: 6px/);
+  });
+
+  it('keeps a member\'s code mark on its tile at every size but the dot', () => {
+    const css = stripComments(read('src/content-overlay.css'), 'src/content-overlay.css');
+    // A narrow member tile (compact or fit) showed only the type letter: the mark was hidden.
+    for (const m of css.matchAll(/([^{}]*\.crev-member-code[^{}]*)\{([^}]*)\}/g)) {
+      if (/display:\s*none/.test(m[2])) expect(m[1].trim()).toBe('.crev-label--dot .crev-member-code');
+    }
   });
 
   it('keeps only the linked-property sub-badge in the pill language', () => {

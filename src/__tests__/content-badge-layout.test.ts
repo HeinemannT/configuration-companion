@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clearOfText, layoutBadges, type BadgeInput, type Box } from '../content-badge-layout';
+import { clearOfText, dotOf, layoutBadges, placeDot, type BadgeInput, type Box } from '../content-badge-layout';
 
 const box = (top: number, left: number, w: number, h: number): Box => ({ top, left, bottom: top + h, right: left + w });
 const badge = (natural: Box, host: Box, visibleTop = 0): BadgeInput => ({ natural, host, visibleTop });
@@ -149,5 +149,53 @@ describe('badge collision layout', () => {
   it('hides the badge of an element scrolled under a sticky header', () => {
     const [o] = layoutBadges([badge(box(40, 100, 60, 20), box(30, 0, 300, 70), 91)], 1280);
     expect(o.hidden).toBe(true);
+  });
+});
+
+describe('corner badge on a host its text fills', () => {
+  it('becomes the dot on its corner, not a tile beside the host (an input set member whose text wraps across it)', () => {
+    // Host 32..552 wide; its three lines fill it; the badge (180 x 20) on the top-right corner, the widget clips below.
+    const host = box(270, 32, 520, 72);
+    const lines = [box(272, 30, 524, 20), box(296, 30, 524, 20), box(320, 30, 300, 20)];
+    const clip = box(250, 0, 600, 100);
+    const [o] = layoutBadges([{ natural: box(260, 372, 180, 20), host, visibleTop: 0, anchor: 'right', controls: lines, clip }], 600);
+    expect(o.dot).toBe(true);
+    expect(o.dx).toBe(0);
+  });
+
+  // The same member inside its input view, whose badge and sub-badge (160 x 20, left-anchored)
+  // reach over the member's top-right corner (Steadfast DEV Asset page at 1024 and 768).
+  const memberHost = box(270, 32, 520, 72);
+  const memberLines = [box(272, 30, 524, 20), box(296, 30, 524, 20), box(320, 30, 300, 20)];
+  const memberClip = box(250, 0, 600, 100);
+  const member: BadgeInput = { natural: box(260, 372, 180, 20), host: memberHost, visibleTop: 0, anchor: 'right', controls: memberLines, clip: memberClip };
+  const view: BadgeInput = { natural: box(250, 400, 160, 20), host: box(260, 20, 560, 200), visibleTop: 0, anchor: 'left' };
+  const dotBox = (o: { dx: number; dy: number }) => moved(dotOf(member.natural, 'right'), o);
+
+  it('does not put a member\'s dot under its input view\'s sub-badge', () => {
+    const [, o] = layoutBadges([view, member], 1280);
+    expect(o.dot).toBe(true);
+    const dot = dotBox(o);
+    expect(overlap(dot, moved(view.natural, { dx: 0, dy: 0 }))).toBe(false);
+    // Still on its own element.
+    expect(dot.left).toBeGreaterThanOrEqual(memberHost.left);
+    expect(dot.right).toBeLessThanOrEqual(memberHost.right);
+    expect(dot.bottom).toBeLessThanOrEqual(memberHost.bottom);
+  });
+
+  it('keeps a later badge off a dot already placed', () => {
+    // A badge whose corner lands on the dot, placed after it (it sits lower).
+    const later: BadgeInput = { natural: box(262, 530, 60, 20), host: box(272, 520, 200, 200), visibleTop: 0, anchor: 'left' };
+    const [o, l] = layoutBadges([member, later], 1280);
+    expect(o.dot).toBe(true);
+    expect(overlap(dotBox(o), moved(later.natural, l))).toBe(false);
+  });
+
+  it('finds a free place for a dot that meets a badge, or leaves it where it is', () => {
+    const area = box(0, 0, 1000, 1000);
+    const dot = box(100, 190, 10, 10);
+    expect(placeDot(dot, [], [], area, box(100, 0, 200, 100), 'right')).toEqual({ dx: 0, dy: 0 });
+    const off = placeDot(dot, [box(95, 150, 60, 20)], [], area, box(100, 0, 200, 100), 'right');
+    expect(overlap(moved(dot, off), box(95, 150, 60, 20))).toBe(false);
   });
 });

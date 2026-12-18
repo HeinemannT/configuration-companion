@@ -91,3 +91,17 @@ describe('live scan first results', () => {
     expect(noTime(out)).toEqual(noTime(out2));
   });
 });
+
+describe('Show all', () => {
+  it('shows every row already here, and nothing more is left', () => {
+    const list = new ResultList();
+    const rows = Array.from({ length: 450 }, (_, i) => ({ rid: String(i), type: 'T', name: String(i), businessId: '', where: '', matches: 1, props: [] }) as CodeSearchHit);
+    list.addRows(rows);
+    list.finish({ matchedObjects: 450, matches: 450, lines: 450, byType: {}, typeCounts: {}, propCounts: {}, kindCounts: {}, whereCounts: {}, rows: 450, more: true, ms: 1, coverage: { source: 'index', searched: 450, total: 450, complete: true } });
+    expect(list.hits).toHaveLength(PAGE_ROWS);
+    expect(list.outcome?.more).toBe(true);
+    expect(list.showAll()).toBe(450 - PAGE_ROWS);
+    expect(list.hits).toHaveLength(450);
+    expect(list.outcome?.more).toBe(false);
+  });
+});

@@ -12,7 +12,8 @@ register('OPEN_OBJECT_VIEW', (msg, _respond, meta) => {
     ? { rid: msg.from.rid, ...(typeof msg.from.line === 'number' && Number.isFinite(msg.from.line) ? { line: Math.floor(msg.from.line) } : {}) }
     : undefined;
   const focus = msg.focus && typeof msg.focus.prop === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,80}$/.test(msg.focus.prop)
-    && Number.isSafeInteger(msg.focus.line) && msg.focus.line > 0 ? { prop: msg.focus.prop, line: msg.focus.line } : undefined;
+    && Number.isSafeInteger(msg.focus.line) && msg.focus.line > 0
+    ? { prop: msg.focus.prop, line: msg.focus.line, ...(typeof msg.focus.text === 'string' && msg.focus.text.length <= 4000 && msg.focus.text.trim() ? { text: msg.focus.text } : {}) } : undefined;
   const o = msg.origin;
   const origin = o && o.kind === 'search' && str(o.label) ? {
     kind: 'search' as const, label: o.label.slice(0, 200), mode: o.mode === 'refs' ? 'refs' as const : 'text' as const,

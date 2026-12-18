@@ -99,6 +99,18 @@ export function refDiffLines(diff: RefDiff): string[] {
  *  (no longer allowed for this object): a save that keeps them is refused
  *  by the gate ("Not one of the objects this property allows"). Empty
  *  while the allowed objects are not loaded. */
+/** The allowed objects read found none, while the property holds an object:
+ *  the read does not reach the objects of its type (measured: an input
+ *  view's `inputSet`, `SELECT InputSet` finds no input set on BMP 5.6.20).
+ *  The stored object is not "no longer allowed", and nothing can be chosen. */
+/** A failed read of a row's choices, in words (the server's text goes on hover). */
+export const CHOICES_UNREAD = 'The choices could not be read.';
+export const ALLOWED_MISSES_STORED = 'BMP lists none of the objects this property allows here: changed in Configuration Studio';
+
+export function allowedMissesStored(allowed: AllowedObjectsState | undefined, stored: string): boolean {
+  return allowed?.phase === 'done' && !allowed.tooMany && allowed.items.length === 0 && referenceRids(stored).length > 0;
+}
+
 export function outsideAllowed(value: string, allowed: AllowedObjectsState | undefined): string[] {
   if (allowed?.phase !== 'done' || value === ABSENT) return [];
   const ok = new Set(allowed.items.map(i => i.rid));

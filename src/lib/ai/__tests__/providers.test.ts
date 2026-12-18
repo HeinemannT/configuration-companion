@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { PROVIDERS, AI_PROVIDER_IDS, customProviderOrigins, parseCustomProviderJson, resolveProvider, isPlainTextAiAddress } from '../providers';
+import { PROVIDERS, AI_PROVIDER_IDS, builtinContextWindowTokens, builtinMaxInputTokens, customProviderOrigins, parseCustomProviderJson, resolveProvider, isPlainTextAiAddress } from '../providers';
 
 describe('providers', () => {
   it('lists the four supported providers', () => {
@@ -22,6 +22,49 @@ describe('providers', () => {
   it('uses DeepSeek V4 Flash for new configurations while retaining the legacy alias as a suggestion', () => {
     expect(PROVIDERS.deepseek.defaultModel).toBe('deepseek-v4-flash');
     expect(PROVIDERS.deepseek.suggestedModels).toContain('deepseek-chat');
+  });
+
+  it('gives every built-in default and suggested model a realistic input budget', () => {
+    for (const id of AI_PROVIDER_IDS) {
+      for (const model of PROVIDERS[id].suggestedModels) {
+        const budget = resolveProvider({ provider: id, model }).maxInputTokens;
+        expect(budget, `${id}/${model}`).toBeGreaterThanOrEqual(96_000);
+        expect(budget, `${id}/${model}`).toBeLessThanOrEqual(200_000);
+      }
+    }
+    expect(builtinMaxInputTokens('anthropic', 'claude-opus-5-5')).toBe(200_000);
+    expect(builtinMaxInputTokens('anthropic', 'claude-haiku-4-5')).toBe(128_000);
+    expect(builtinMaxInputTokens('openai', 'gpt-5.2')).toBe(200_000);
+    expect(builtinMaxInputTokens('grok', 'grok-4')).toBe(200_000);
+    expect(builtinMaxInputTokens('deepseek', 'deepseek-v4-flash')).toBe(96_000);
+    expect(builtinMaxInputTokens('openai', 'some-future-model')).toBe(96_000);
+    // The shared provider record itself stays unchanged.
+    expect(PROVIDERS.anthropic.maxInputTokens).toBeUndefined();
+  });
+
+  it('knows each built-in model\'s input window, never below its history budget', () => {
+    expect(builtinContextWindowTokens('deepseek', 'deepseek-v4-flash')).toBe(128_000);
+    expect(builtinContextWindowTokens('anthropic', 'claude-haiku-4-5')).toBe(200_000);
+    expect(builtinContextWindowTokens('openai', 'gpt-5.2')).toBe(272_000);
+    expect(builtinContextWindowTokens('grok', 'grok-4')).toBe(256_000);
+    for (const id of AI_PROVIDER_IDS) {
+      for (const model of PROVIDERS[id].suggestedModels) {
+        const meta = resolveProvider({ provider: id, model });
+        expect(meta.contextWindowTokens!, `${id}/${model}`).toBeGreaterThanOrEqual(meta.maxInputTokens!);
+      }
+    }
+  });
+
+  it('keeps the custom catalogue limit and leaves it unset when the catalogue gives none', () => {
+    const customProvider = {
+      name: 'Local', vendor: 'Local', apiType: 'openai' as const,
+      models: [
+        { id: 'big', name: 'Big', url: 'https://ai.example.test/v1', toolCalling: true, maxInputTokens: 500_000 },
+        { id: 'plain', name: 'Plain', url: 'https://ai.example.test/v1', toolCalling: true },
+      ],
+    };
+    expect(resolveProvider({ provider: 'custom', model: 'big', customProvider }).maxInputTokens).toBe(500_000);
+    expect(resolveProvider({ provider: 'custom', model: 'plain', customProvider }).maxInputTokens).toBeUndefined();
   });
 
   it('has a default model in each suggestion list', () => {

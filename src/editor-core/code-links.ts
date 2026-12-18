@@ -26,6 +26,7 @@ import { EXPRESSIONS, propLabel, typeInfo, typeLabel } from '../lib/object-windo
 import type { FullObject } from '../lib/object-read';
 import { formatCount, renderCode } from './code-view';
 import { btn as kitBtn, el, icon } from '../lib/dom';
+import { CONTEXT_LOST_TEXT, contextLost, isContextInvalidatedError } from '../lib/context-lost';
 
 /** Where a piece of code sits: whose code, which property, its state key. */
 export interface RefCtx {
@@ -58,6 +59,23 @@ export interface RefUiHost {
   open(target: RefTarget, ref: CodeRef, ctx: RefCtx): void;
   /** Code search: every place that calls `target`. */
   findRefs?(target: RefTarget): void;
+  /** 'editor' (peeks inside the Extended Code window): a click on a link,
+   *  with or without Ctrl/Cmd, shows its code below, the same gesture as in
+   *  the editor's own text; opening is the keyboard's and the buttons'.
+   *  Default 'window': a click shows, Ctrl/Cmd+Click opens. */
+  gestures?: 'window' | 'editor';
+  /** Accessible name of the open control ("Open X in the Extended Code
+   *  editor"); default "Open X". */
+  openLabel?(name: string): string;
+  /** A second, quieter open: the object window. Only where `open` goes
+   *  elsewhere (the Extended Code window). */
+  openObject?(target: RefTarget, ref: CodeRef, ctx: RefCtx): void;
+}
+
+export interface RefUiOptions {
+  /** Id of the card element (one per document; the object window's own is
+   *  `ow-ref-card`). */
+  cardId?: string;
 }
 
 /** Lines a peek shows before "Show all". */
@@ -126,6 +144,22 @@ export function notFoundText(ref: Pick<CodeRef, 'ns' | 'id'>): string {
   return ref.ns ? `No object ${ref.ns}.${ref.id} on this server.` : `No object with RID ${ref.id} on this server.`;
 }
 
+/** A read that failed, said in the card or preview itself (not only in a
+ *  hover title): the reason, and "Try again" when trying again can help.
+ *  After an extension update the window can no longer read anything: it
+ *  says so instead (the window's bar offers Reopen). */
+export function readFailure(what: string, error: string, onRetry?: () => void, cls = 'ow-card-note'): HTMLElement {
+  const gone = contextLost() || isContextInvalidatedError(error);
+  const reason = error.trim().replace(/[.\s]+$/, '');
+  const note = el('div', `ow-quiet ${cls} ow-read-fail`, gone ? CONTEXT_LOST_TEXT : `${what} could not be read: ${reason || 'no answer'}.`);
+  if (!gone && onRetry) {
+    const again = btn('ow-more-btn', 'Try again', () => onRetry(), document.createTextNode('Try again'));
+    again.addEventListener('mousedown', e => e.preventDefault());
+    note.append(' ', again);
+  }
+  return note;
+}
+
 export const peekKey = (ctx: RefCtx, ref: CodeRef): string => `${ctx.path}/${ref.start}`;
 
 
@@ -144,9 +178,12 @@ export class RefUi {
   /** A link used while its reference was still being looked up. */
   private intent: { ref: CodeRef; ctx: RefCtx; openIt: boolean } | null = null;
 
-  constructor(private readonly host: RefUiHost, mount: HTMLElement) {
+  /** Removes the document listeners (destroy). */
+  private readonly unlisten: () => void;
+
+  constructor(private readonly host: RefUiHost, mount: HTMLElement, opts: RefUiOptions = {}) {
     this.card = el('div', 'ow-card');
-    this.card.id = 'ow-ref-card';
+    this.card.id = opts.cardId ?? 'ow-ref-card';
     this.card.setAttribute('role', 'tooltip');
     this.card.hidden = true;
     this.card.addEventListener('pointerenter', () => window.clearTimeout(this.hideTimer));
@@ -155,18 +192,45 @@ export class RefUi {
     const doc = mount.ownerDocument;
     // Re-renders replace links under a resting pointer, so leaving is
     // checked on movement, not only on mouseleave.
-    doc.addEventListener('pointermove', e => {
+    const onMove = (e: PointerEvent) => {
       const t = e.target as Element | null;
       if (t?.closest?.('.ow-card')) { window.clearTimeout(this.hideTimer); return; }
       if (!this.cardFor || this.cardFor.fk.startsWith('focus:')) return;
       const link = t?.closest?.('.ow-xref') as HTMLElement | null;
       if (link?.dataset.fk === this.cardFor.fk) { window.clearTimeout(this.hideTimer); return; }
       this.hideSoon();
-    }, { passive: true });
-    doc.addEventListener('scroll', e => { if (!(e.target as Element | null)?.closest?.('.ow-card')) this.hideCard(); }, { capture: true, passive: true });
-    doc.documentElement.addEventListener('mouseleave', () => {
+    };
+    const onScroll = (e: Event) => { if (!(e.target as Element | null)?.closest?.('.ow-card')) this.hideCard(); };
+    const onLeave = () => {
       if (this.cardFor && !this.cardFor.fk.startsWith('focus:')) this.hideCard();
-    });
+    };
+    // A press anywhere but on the card closes it (the press opens a preview
+    // or moves the caret: the card must not cover what it opened), and so
+    // does the window losing focus (another window or the page).
+    const onPress = (e: Event) => {
+      if (!(e.target as Element | null)?.closest?.('.ow-card')) this.hideCard();
+    };
+    const onBlur = () => this.hideCard();
+    const win = doc.defaultView;
+    doc.addEventListener('pointermove', onMove, { passive: true });
+    doc.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    doc.addEventListener('mousedown', onPress, true);
+    doc.documentElement.addEventListener('mouseleave', onLeave);
+    win?.addEventListener('blur', onBlur);
+    this.unlisten = () => {
+      doc.removeEventListener('pointermove', onMove);
+      doc.removeEventListener('scroll', onScroll, { capture: true });
+      doc.removeEventListener('mousedown', onPress, true);
+      doc.documentElement.removeEventListener('mouseleave', onLeave);
+      win?.removeEventListener('blur', onBlur);
+    };
+  }
+
+  /** Remove the card and the document listeners (a view that goes away). */
+  destroy(): void {
+    this.hideCard();
+    this.unlisten();
+    this.card.remove();
   }
 
   /** Ask for every reference drawn since the last flush, in ONE request. */
@@ -215,7 +279,7 @@ export class RefUi {
   }
 
   /** Code with links and inline peeks (read mode). */
-  code(text: string, ctx: RefCtx, opts: { label: string; plain?: boolean; keys?: ReadonlySet<string>; orig?: string; maxLines?: number; more?: (hidden: number) => HTMLElement }) {
+  code(text: string, ctx: RefCtx, opts: { label: string; plain?: boolean; keys?: ReadonlySet<string>; orig?: string; maxLines?: number; more?: (hidden: number) => HTMLElement; reveal?: number }) {
     const refs = opts.plain ? [] : findCodeRefs(text);
     return renderCode(text, {
       ...opts,
@@ -250,7 +314,7 @@ export class RefUi {
       ? `${text}: ${targetName(found)}, ${typeLabel(found.type)}${found.codeProp && ctx.depth < MAX_DEPTH ? `. ${shortcutLabel('codeLink.show')} shows the code below, ${shortcutLabel('codeLink.open')} opens it` : `. ${shortcutLabel('codeLink.open')} opens it`}`
       : nf ? `${text}: ${notFoundText(ref)}` : `${text}: looking up`);
     if (found?.codeProp) a.setAttribute('aria-expanded', String(open));
-    a.setAttribute('aria-describedby', 'ow-ref-card');
+    a.setAttribute('aria-describedby', this.card.id);
     a.addEventListener('mouseenter', () => this.showSoon(a, ref, ctx, fk));
     a.addEventListener('focus', () => {
       // Keyboard focus only: a pointer press focuses the link too, and a card
@@ -259,9 +323,15 @@ export class RefUi {
       this.showCard(a, ref, ctx, `focus:${fk}`);
     });
     a.addEventListener('blur', () => { if (this.cardFor?.fk === `focus:${fk}`) this.hideCard(); });
+    if (this.host.gestures === 'editor') {
+      // Inside the editor a Ctrl/Cmd press is the editor's peek gesture: the
+      // press must not place a caret or start a selection behind the peek.
+      a.addEventListener('mousedown', e => { if (e.button === 0) e.preventDefault(); });
+    }
     a.addEventListener('click', e => {
       e.stopPropagation();
-      this.activate(ref, ctx, e.ctrlKey || e.metaKey, a);
+      e.preventDefault();
+      this.activate(ref, ctx, this.host.gestures === 'editor' ? false : e.ctrlKey || e.metaKey, a);
     });
     a.addEventListener('keydown', e => {
       const id = whichShortcut(e, ['codeLink.open', 'codeLink.show']);
@@ -357,12 +427,19 @@ export class RefUi {
     }, icon('i-chev', `ic-sm${folded ? ' closed' : ''}`));
     fold.dataset.fk = `fold:${key}`;
     fold.setAttribute('aria-expanded', String(!folded));
-    const openBtn = btn('ui-ibtn', withShortcut(`Open ${name}`, 'codeLink.open'), () => this.host.open(target, ref, ctx), icon('i-popout'));
+    const openBtn = btn('ui-ibtn', withShortcut(this.host.openLabel?.(name) ?? `Open ${name}`, 'codeLink.open'), () => this.host.open(target, ref, ctx), icon('i-popout'));
+    const objBtn = this.host.openObject
+      ? btn('ui-ibtn ow-peek-alt', `Open ${name} in the object window`, () => this.host.openObject?.(target, ref, ctx), icon('i-tree'))
+      : null;
     const closeBtn = btn('ui-ibtn', withShortcut(`Close the code of ${name}`, 'object.close'), () => this.closePeek(key), icon('i-x'));
     const refsBtn = this.host.findRefs ? btn('ui-ibtn', `Used in code: ${name}`, () => this.host.findRefs?.(target), icon('i-refs')) : null;
+    // The editor keeps its focus and caret when a peek button is pressed.
+    if (this.host.gestures === 'editor') {
+      for (const b of [fold, openBtn, objBtn, closeBtn, refsBtn]) b?.addEventListener('mousedown', e => e.preventDefault());
+    }
     const head = el('div', 'ow-peek-h', fold, typeTile(target.type), el('span', 'nm', name), target.businessId ? el('span', 'ui-id', target.businessId) : '',
       el('span', 'cnt', code?.text != null ? linesText(shown, total) : ''),
-      el('span', 'acts', refsBtn, openBtn, closeBtn));
+      el('span', 'acts', refsBtn, openBtn, objBtn, closeBtn));
     head.querySelector('.nm')!.setAttribute('title', `${name} · ${typeLabel(target.type)}`);
     const box = el('div', `ow-peek${ctx.depth > 0 ? ' nested' : ''}`, head);
     box.dataset.key = key;
@@ -370,7 +447,7 @@ export class RefUi {
     box.setAttribute('aria-label', `Code of ${name}, ${typeLabel(target.type)}, called on line ${ref.line}`);
     if (folded) return box;
     if (!code || code.loading) box.append(el('div', 'ow-quiet ow-peek-note', 'Loading code…'));
-    else if (code.error) box.append(Object.assign(el('div', 'ow-quiet ow-peek-note', 'The code could not be read.'), { title: code.error }));
+    else if (code.error) box.append(readFailure('The code', code.error, () => { void cache.requestCode(target.rid, target.codeProp); }, 'ow-peek-note'));
     else if (code.text == null || !code.prop) box.append(el('div', 'ow-quiet ow-peek-note', 'No code.'));
     else {
       const child: RefCtx = { rid: target.rid, prop: code.prop, path: key, chain: [...ctx.chain, { rid: target.rid, line: ref.line, prop: ctx.prop }], depth: ctx.depth + 1 };
@@ -418,11 +495,14 @@ export class RefUi {
 
   private fillCard(ref: CodeRef): void {
     const c = this.cardFor;
-    fillRefCard(this.card, ref, this.host.cache(), 'window', c ? t => {
-      this.hideCard();
-      this.quietUntil = Date.now() + AFTER_USE_MS;
-      this.host.open(t, c.ref, c.ctx);
-    } : undefined);
+    const used = (fn: () => void) => { this.hideCard(); this.quietUntil = Date.now() + AFTER_USE_MS; fn(); };
+    const openObject = this.host.openObject;
+    fillRefCard(this.card, ref, this.host.cache(), this.host.gestures === 'editor' ? 'editor' : 'window', c ? t => {
+      used(() => this.host.open(t, c.ref, c.ctx));
+    } : undefined, {
+      ...(this.host.openLabel ? { openLabel: this.host.openLabel } : {}),
+      ...(c && openObject ? { openObject: (t: RefTarget) => used(() => openObject(t, c.ref, c.ctx)) } : {}),
+    });
   }
 
   private place(link: HTMLElement): void {
@@ -564,7 +644,8 @@ export class RefUi {
     if (!code) void cache.requestCode(t.rid, t.codeProp);
     let body: HTMLElement;
     if (!code || code.loading) body = el('div', 'ow-quiet ow-peek-note', 'Loading code…');
-    else if (code.error || code.text == null || !code.prop) body = el('div', 'ow-quiet ow-peek-note', code.error ? 'The code could not be read.' : 'No code.');
+    else if (code.error) body = readFailure('The code', code.error, () => { void cache.requestCode(t.rid, t.codeProp); }, 'ow-peek-note');
+    else if (code.text == null || !code.prop) body = el('div', 'ow-quiet ow-peek-note', 'No code.');
     else {
       const child: RefCtx = { rid: t.rid, prop: code.prop, path: ctx.path, chain: [{ rid: t.rid, line: ref.line, prop }], depth: 1 };
       const full = st.full.has(rowKey);
@@ -597,15 +678,18 @@ export function refMetaText(t: Pick<RefTarget, 'type' | 'model'>): string {
  *  button; line 2: type, class and model; the code only when the object has
  *  code. `window`: click shows the code here. `editor`: Ctrl/Cmd+Click shows
  *  the code (a plain click places the caret). `open`: the open button (the
- *  object window); without it the card has no button. The card is rebuilt
- *  only when what it shows changes (the editor refills it on a timer, and a
- *  rebuilt button would lose a click under way). */
-export function fillRefCard(card: HTMLElement, ref: CodeRef, cache: CodeRefCache | null, where: 'window' | 'editor', open?: (t: RefTarget) => void): void {
+ *  object window); without it the card has no button. `more.openLabel`
+ *  names that button when it goes elsewhere (the Extended Code editor);
+ *  `more.openObject` adds a second, quieter button for the object window.
+ *  The card is rebuilt only when what it shows changes (the editor refills
+ *  it on a timer, and a rebuilt button would lose a click under way). */
+export function fillRefCard(card: HTMLElement, ref: CodeRef, cache: CodeRefCache | null, where: 'window' | 'editor', open?: (t: RefTarget) => void,
+  more: { openLabel?: (name: string) => string; openObject?: (t: RefTarget) => void } = {}): void {
   const r = cache?.ref(ref.key);
   const t0 = r && r !== 'pending' && r.found ? r.target : null;
   const c0 = t0?.codeProp ? cache?.code(t0.rid) : undefined;
   const sig = JSON.stringify([where, ref.key, !r || r === 'pending' ? 'pending' : r.found ? r.target : ['nf', r.error ?? ''],
-    c0 ? [!!c0.loading, c0.error ?? '', c0.text == null ? null : c0.text.length] : null, !!open]);
+    c0 ? [!!c0.loading, c0.error ?? '', c0.text == null ? null : c0.text.length] : null, !!open, !!more.openObject, !!more.openLabel]);
   if (card.dataset.sig === sig && !card.hidden) return;
   card.dataset.sig = sig;
   card.hidden = false;
@@ -617,21 +701,28 @@ export function fillRefCard(card: HTMLElement, ref: CodeRef, cache: CodeRefCache
   }
   if (!r.found) {
     card.classList.add('nf');
-    card.replaceChildren(el('div', 'ow-card-plain', notFoundText(ref)));
-    if (r.error) card.title = r.error;
+    card.replaceChildren(r.error !== undefined
+      ? readFailure(refLabel(ref), r.error, () => { void cache?.retry([ref.key]); }, 'ow-card-plain')
+      : el('div', 'ow-card-plain', notFoundText(ref)));
     return;
   }
   const t = r.target;
   const name = targetName(t);
   const meta = refMetaText(t);
   const showId = !!t.businessId && t.businessId !== name;
-  const openBtn = open
-    ? btn('ui-ibtn ow-card-open', `Open ${name} in the object window`, () => open(t), icon('i-popout'))
+  // Code opens where `open` goes; an object without code has nothing to
+  // edit, so its card opens it in the object window when it can.
+  const primary = open && (t.codeProp || !more.openObject) ? open : more.openObject;
+  const openBtn = primary
+    ? btn('ui-ibtn ow-card-open', primary === open && more.openLabel ? more.openLabel(name) : `Open ${name} in the object window`, () => primary(t), icon('i-popout'))
     : null;
-  // The editor keeps its focus and caret when the button is pressed.
-  openBtn?.addEventListener('mousedown', e => e.preventDefault());
+  const objBtn = open && more.openObject && primary === open
+    ? btn('ui-ibtn ow-card-open ow-card-alt', `Open ${name} in the object window`, () => more.openObject?.(t), icon('i-tree'))
+    : null;
+  // The editor keeps its focus and caret when a button is pressed.
+  for (const b of [openBtn, objBtn]) b?.addEventListener('mousedown', e => e.preventDefault());
   const head = el('div', 'ow-card-h', typeTile(t.type), el('span', 'nm', name), showId ? el('span', 'ui-id', t.businessId) : '',
-    el('span', 'grow'), openBtn ?? '');
+    el('span', 'grow'), openBtn ?? '', objBtn ?? '');
   const sub = el('div', 'ow-card-m', meta);
   card.classList.add('compact');
   if (!t.codeProp) {
@@ -648,7 +739,8 @@ export function fillRefCard(card: HTMLElement, ref: CodeRef, cache: CodeRefCache
   let body: Node;
   let lines = '';
   if (!code || code.loading) body = el('div', 'ow-quiet ow-card-note', 'Loading code…');
-  else if (code.error || code.text == null) body = el('div', 'ow-quiet ow-card-note', 'The code could not be read.');
+  else if (code.error) body = readFailure('The code', code.error, () => { void cache!.requestCode(t.rid, t.codeProp); });
+  else if (code.text == null) body = el('div', 'ow-quiet ow-card-note', 'No code.');
   else {
     body = renderCode(code.text.replace(/\r?\n$/, ''), { label: name, maxLines: CARD_LINES }).el;
     (body as HTMLElement).removeAttribute('tabindex');

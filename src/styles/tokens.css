@@ -316,7 +316,7 @@
   --ec-class:   #85540f;  /* Yellow     5.83 / 6.42 (bold) */
   --ec-idspace: #13697a;  /* Sapphire   5.73 / 6.31 */
   --ec-prop:    #8f4c41;  /* Rosewater  5.82 / 6.41 */
-  --ec-expr:    #a33c3c;  /* Flamingo   5.84 / 6.42 (underline) */
+  --ec-expr:    #13697a;  /* = idspace: `.expression` reads like a link, not an error (dotted underline) */
 }
 
 /* Dark (Carbon Gray 100) — dark-ready drop-in, same semantic names */

@@ -119,7 +119,8 @@ const highlightStyle = HighlightStyle.define([
   { tag: tags.className, color: v('class'), fontWeight: 'bold' },
   { tag: tags.namespace, color: v('idspace') },
   { tag: tags.attributeName, color: v('prop') },
-  { tag: tags.special(tags.propertyName), color: v('expr'), textDecoration: 'underline' },
+  // `.expression`: the quiet dotted link look of every surface, never an error red.
+  { tag: tags.special(tags.propertyName), color: v('expr'), textDecoration: 'underline dotted', textUnderlineOffset: '3px' },
   // HTML / JavaScript / CSS only.
   { tag: tags.typeName, color: v('class') },
   { tag: tags.tagName, color: v('kw') },

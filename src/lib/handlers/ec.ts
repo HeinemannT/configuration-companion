@@ -7,6 +7,8 @@ import { register } from '../handler-registry';
 import { ctxOf, type SwContext } from '../sw-context';
 import { savesViaExtendedCode } from '../object-read';
 import { buildEditorContext, openEditorWindow, openExtendedWindow } from '../editor';
+import { editorNavigationFrom, isEditorFrameId } from '../editor-windows';
+import { pageContextHint } from '../editor-types';
 import { resolveFrameTargetTabId } from '../frame-launcher';
 import { reportFrameOpenFailure } from '../frame-open-failure';
 import { errorMessage, log } from '../logger';
@@ -20,6 +22,8 @@ import { environmentMatches, environmentMismatchError, environmentToken } from '
 import { currentCommandActor } from '../command-actor';
 import { errorKindOf } from '../error-kind';
 import { isOutcomeUnknown, MAY_HAVE_SAVED } from '../save-check';
+import { frameMayWrite } from '../sender-trust';
+import { CODE_WRITE_REFUSED, codeWriteRefusal, isCodeWriteByName } from '../code-write-gate';
 
 function commandOrigin(ctx: SwContext) {
   const client = ctx.client!;
@@ -140,6 +144,25 @@ register('SAVE_PROPERTY', async (msg, respond, meta) => {
     return;
   }
   const client = ctx.client;
+  // The gate (code-write-gate.ts): a window inside a page writes only an
+  // object it read on this environment, and only code. Nothing is sent
+  // otherwise; the server does not refuse plumbing.
+  if (typeof msg.rid !== 'string' || !/^\d{1,20}$/.test(msg.rid)) {
+    respond({ type: 'SAVE_RESULT', ok: false, error: `Not an object RID: ${String(msg.rid)}`, notSent: true });
+    return;
+  }
+  if (meta.senderKind === 'frame' && !(await frameMayWrite(
+    { tabId: meta.senderTabId, frameId: meta.senderFrameId, documentId: meta.senderDocumentId, url: meta.senderUrl },
+    environmentToken(ctx), msg.rid, ['object', 'code'],
+  ))) {
+    respond({ type: 'SAVE_RESULT', ok: false, error: CODE_WRITE_REFUSED.notOpened, notSent: true });
+    return;
+  }
+  const refusal = isCodeWriteByName(msg.property) ? null : await codeWriteRefusal(client, msg.rid, msg.property);
+  if (refusal) {
+    respond({ type: 'SAVE_RESULT', ok: false, error: `${refusal}: ${String(msg.property)}`, notSent: true });
+    return;
+  }
   const origin = commandOrigin(ctx);
   const object = activityObject(msg.rid, ctx.cache.get(msg.rid), { ...msg.objectLabel, type: msg.objectLabel?.type ?? msg.objectType });
   // Script props, TextElement bodies and every expression slot are saved as EC
@@ -274,7 +297,14 @@ register('OPEN_EDITOR', (msg, _respond, meta) => {
     msg.rid,
     msg.property,
     { tabId: meta.senderTabId, windowId: meta.panelWindowId },
-    { scrollToLine: msg.scrollToLine, scrollToText: msg.scrollToText, ...(typeof msg.proposal === 'string' && msg.proposal.length <= 200_000 ? { proposal: msg.proposal } : {}) },
+    {
+      scrollToLine: msg.scrollToLine, scrollToText: msg.scrollToText,
+      ...(typeof msg.proposal === 'string' && msg.proposal.length <= 200_000 ? { proposal: msg.proposal } : {}),
+      // From the page around an editor window (a navigation): open beside it.
+      ...(meta.senderTabId != null && isEditorFrameId(msg.beside) ? { beside: msg.beside } : {}),
+      ...(meta.senderTabId != null && editorNavigationFrom(msg.from) ? { from: editorNavigationFrom(msg.from) } : {}),
+      ...(meta.senderTabId != null && pageContextHint(msg.pageContext) ? { pageContext: pageContextHint(msg.pageContext) } : {}),
+    },
     ctxOf(meta),
   );
   const ctx = ctxOf(meta);
@@ -297,7 +327,7 @@ register('FETCH_EDITOR_CONTEXT', (msg, respond, meta) => {
     msg.rid,
     msg.property,
     { tabId: meta.senderTabId, windowId: meta.panelWindowId },
-    undefined,
+    typeof msg.objectType === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,99}$/.test(msg.objectType) ? { objectType: msg.objectType } : undefined,
     ctxOf(meta),
   ).then(
     context => respond({ type: 'EDITOR_CONTEXT_DATA', rid: msg.rid, context }),

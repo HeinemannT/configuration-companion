@@ -23,8 +23,11 @@ import { ContentState } from './content-state';
 import { syncOverlays, removeOverlays, updateLabels, pointAt } from './content-overlays';
 import { removePageHeaderIdentity, syncPageHeaderIdentity } from './content-page-header';
 import { editPageOverlayTargets, ensureEditPageInspection } from './content-edit-page-inspect';
+import {
+  ensureMemberCode, inputMemberOverlayTargets, onMemberCode, receiveInputMembers, refreshInputMembers, resetMemberLists, setMemberHover,
+} from './content-input-members';
 import { hasStandaloneEditPage, renderedEditPageHosts } from './lib/edit-page-dom';
-import { scheduleTooltipForElement, hideTooltip, wireObjectPopover, TOOLTIP_Z_INDEX } from './content-tooltip';
+import { scheduleTooltipForElement, showTooltipForElement, hideTooltip, wireObjectPopover, TOOLTIP_Z_INDEX } from './content-tooltip';
 import { placeNewBadges, watchBadgeLayout } from './content-badge-layout';
 import { endLocate, locateElement, markCurrent } from './content-current';
 import { locateInPage } from './content-locate';
@@ -161,15 +164,44 @@ function syncInspectSurface(): void {
   if (renderedEditPageHosts().length > 0) {
     document.dispatchEvent(new CustomEvent('crev-content', { detail: { type: 'EXTRACT_FIBERS' } }));
   }
-  syncOverlays(s, editPageOverlayTargets(s));
+  // Input view members (buttons, labels, inputs) are joined through React the
+  // same way: a synchronous round trip to the MAIN world (content-input-members.ts).
+  refreshInputMembers(s);
+  syncOverlays(s, joinedTargets());
   syncPageHeaderIdentity(s, getPageHeaderRid());
   placeNewBadges();
+  void ensureMemberCode(s);
   void ensureEditPageInspection(s).then(fresh => {
     if (!fresh) return;
-    syncOverlays(s, editPageOverlayTargets(s));
+    syncOverlays(s, joinedTargets());
     placeNewBadges();
   });
 }
+
+/** Badges for elements without a RID of their own: edit page fields and input view members. */
+function joinedTargets() {
+  return [...editPageOverlayTargets(s), ...inputMemberOverlayTargets(s)];
+}
+
+function forgetInputMembers(): void {
+  s.resetInputMembers();
+  resetMemberLists();
+}
+
+// Member badges stop their events at the badge (it can sit inside a BMP
+// button), so the page-wide hover handler below never sees them: they report
+// their own hover here.
+setMemberHover(
+  (st, label, rid) => scheduleTooltipForElement(st, label, rid),
+  st => hideTooltip(st),
+);
+// A member's code arrived: an open card that shows it is drawn again.
+onMemberCode(rids => {
+  const label = s.tooltipLabelEl;
+  const rid = label?.dataset.crevLabel;
+  if (!label?.isConnected || !rid || !document.getElementById('crev-tooltip')?.classList.contains('crev-visible')) return;
+  if (rids.includes(rid) || s.enrichments.get(rid)?.type === 'InputView') showTooltipForElement(s, label, rid);
+});
 
 // Whether this content.ts instance has already asked the SW to inject content-blueprint.js. Reset on
 // every fresh content.ts instance (a new page load or SW idle→reinject cycle) — a re-injection into a
@@ -228,6 +260,7 @@ function setInspectMode(active: boolean) {
     removePageHeaderIdentity(s);
     removeOverlays(s);
     s.requestedRids.clear();
+    forgetInputMembers();
   }
 }
 
@@ -328,6 +361,7 @@ function handleProfileSwitched(label: string) {
     sendBlueprintCmd({ cmd: 'resetOverlayCaches' }); // colours + InputSet lists are per-workspace — drop the overlay's caches
   });
   s.resetEditPageInspection();
+  forgetInputMembers();
 }
 
 /** The Blueprint exit check (content-blueprint-entry.ts publishes it once the editor is loaded).
@@ -463,6 +497,9 @@ onPortMessage((msg: InspectorMessage) => {
       break;
     case 'RE_ENRICH':
       s.retryFailedEnrichments();
+      // Members whose code read failed are asked again.
+      for (const rid of [...s.memberCodeAsked]) if (!s.memberCode.has(rid)) s.memberCodeAsked.delete(rid);
+      s.memberCodeNone.clear();
       if (s.inspectActive) syncInspectSurface();
       break;
     case 'RESET_OVERLAY_CACHES':
@@ -540,6 +577,10 @@ document.addEventListener('crev-interceptor', ((event: CustomEvent) => {
 
   if (msg.type === 'EDIT_PAGE_CONTEXT') {
     handleEditPageContext(msg.context);
+  }
+
+  if (msg.type === 'INPUT_MEMBERS') {
+    receiveInputMembers(s, msg.views);
   }
 
   if (msg.type === 'BMP_SIGNALS_RESULT') {
@@ -624,6 +665,7 @@ function oneShotMessageListener(msg: InspectorMessage, _sender: chrome.runtime.M
       resourceKey: msg.resourceKey,
       replaceExisting: msg.replaceExisting,
       activation: msg.activation,
+      ...(typeof msg.beside === 'string' ? { beside: msg.beside } : {}),
     }).then(disposition => {
       sendResponse({ type: 'FRAME_MOUNT_RESULT', disposition });
     }).catch(e => {
@@ -780,6 +822,7 @@ try {
   startObserver(s, runDetection, syncInspectSurface, () => {
     removePageHeaderIdentity(s);
     removeOverlays(s);
+    forgetInputMembers();
   });
 } catch (e) { log.swallow('content:init:observer', e); }
 

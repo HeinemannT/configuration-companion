@@ -11,23 +11,24 @@ vi.mock('../modal', () => ({ confirmModal: (o: unknown) => confirmModal(o) }));
 
 import { watchDirtyForHost } from '../frame-close-handshake';
 import { installDirtyGuards } from '../../editor-core/overlay';
+import { replacePrompt } from '../editor-windows';
 
 /** Send a close request and wait for the newest answer. */
-function closeRequest(): Promise<{ ok: boolean }> {
+function closeRequest(purpose?: 'replace'): Promise<{ ok: boolean }> {
   const before = posted.length;
   return new Promise(resolve => {
     const wait = setInterval(() => {
       const r = posted.slice(before).find(m => (m as { type: string }).type === 'CREV_OVERLAY_CLOSE_RESPONSE') as { ok: boolean } | undefined;
       if (r) { clearInterval(wait); resolve(r); }
     }, 1);
-    window.dispatchEvent(new MessageEvent('message', { data: { type: 'CREV_OVERLAY_CLOSE_REQUEST' } }));
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'CREV_OVERLAY_CLOSE_REQUEST', ...(purpose ? { purpose } : {}) } }));
   });
 }
 
 // One window per test file in reality; here one guard is installed and its predicates switched.
 let dirty = false;
 let count = 0;
-installDirtyGuards({ isDirty: () => dirty, count: () => count, bodyText: 'b' });
+installDirtyGuards({ isDirty: () => dirty, count: () => count, bodyText: 'b', replace: () => replacePrompt('Board report') });
 
 describe('the unsaved-work rule in windows (installDirtyGuards)', () => {
   beforeEach(() => { confirmModal.mockReset(); });
@@ -44,6 +45,18 @@ describe('the unsaved-work rule in windows (installDirtyGuards)', () => {
     await expect(closeRequest()).resolves.toMatchObject({ ok: false });
     expect(confirmModal).toHaveBeenCalledTimes(1);
     expect(confirmModal).toHaveBeenCalledWith(expect.objectContaining({ title: 'Discard 3 unsaved changes?', confirmLabel: 'Discard', cancelLabel: 'Keep editing' }));
+  });
+
+  it('a window reused for another script names the script whose change is lost; closing keeps the close wording', async () => {
+    dirty = true; count = 1;
+    confirmModal.mockResolvedValue(true);
+    await expect(closeRequest('replace')).resolves.toMatchObject({ ok: true });
+    expect(confirmModal).toHaveBeenLastCalledWith(expect.objectContaining({
+      title: 'Replace “Board report”?', body: 'Its change is not saved. Nothing has been written to BMP.',
+      confirmLabel: 'Discard and open', cancelLabel: 'Keep editing',
+    }));
+    await closeRequest();
+    expect(confirmModal).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Discard 1 unsaved change?', confirmLabel: 'Discard' }));
   });
 
   it('keeps the window when the prompt itself fails', async () => {

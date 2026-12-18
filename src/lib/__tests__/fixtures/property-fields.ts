@@ -30,7 +30,7 @@ export const RAW_FIELDS: unknown[] = [
   { $class: 'FieldDto', editable: true, sortIndex: 4, businessId: 'description', category: '#L#BusinessTreeObject.description.category', displayName: '#L#BusinessTreeObject.description.displayName', id: 'description', name: 'description', type: { typeId: 'String' }, rich: true, expert: { $class: 'FieldDto$ExpertDto', cs: true, web: false } },
   {
     $class: 'FieldDto', choice: true, customField: true, editable: true, reference: true, sortIndex: 39, businessId: 'kind', category: 'Identity', description: '', displayName: 'Kind',
-    id: DEF.kind, name: DEF.kind, methodVisibility: { name: 'NOTVISIBLE' }, type: { typeId: 'ListPropertySetItem' },
+    id: DEF.kind, name: DEF.kind, methodVisibility: { name: 'VISIBLE' }, type: { typeId: 'ListPropertySetItem' },
     options: { $class: 'java.util.ArrayList', $elements: ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'] }, locationsWhereVisible: { $elements: LOC.map(name => ({ name })) },
   },
   {
@@ -53,7 +53,9 @@ export const RAW_FIELDS: unknown[] = [
   { $class: 'FieldDto', customField: true, editable: true, sortIndex: 48, businessId: 'review', category: '', displayName: 'Next review', id: DEF.review, name: DEF.review, type: { typeId: 'CorpoTime' } },
   { $class: 'FieldDto', customField: true, editable: true, rich: true, sortIndex: 49, businessId: 'body', category: '', displayName: 'Body', id: DEF.body, name: DEF.body, type: { typeId: 'String' } },
   { $class: 'FieldDto', editable: true, sortIndex: 22, businessId: 'showToolMenu', category: '#L#HasToolsMenu.showToolMenu.category', displayName: '#L#x', id: 'showToolMenu', name: 'showToolMenu', type: { typeId: 'boolean' } },
-];
+// Custom fields are shown in Configuration Studio's property sheet (as measured on a real type).
+].map(f => ((f as { customField?: boolean; locationsWhereVisible?: unknown }).customField && !(f as { locationsWhereVisible?: unknown }).locationsWhereVisible
+  ? { ...(f as object), locationsWhereVisible: { $elements: ['CSPROP', 'CSDIALOG'].map(name => ({ name })) } } : f));
 
 export const LIST_SET = '7100000000000000001';
 export const OTHER_SET = '7100000000000000002';

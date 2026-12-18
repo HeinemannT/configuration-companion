@@ -34,8 +34,9 @@ describe('the gate', () => {
   };
 
   it('refuses every wrong shape', async () => {
-    // Not custom (a built-in by name, and a built-in addressed as if custom).
-    expect(await refused(change({ definition: 'showToolMenu', accessor: 'showToolMenu', kind: 'boolean', value: 'true' }))).toBe('Not a property definition RID.');
+    // A built-in by name that Configuration Studio does not edit; a key that is neither a name nor a RID.
+    expect(await refused(change({ definition: 'showToolMenu', accessor: 'showToolMenu', kind: 'boolean', value: 'true' }))).toBe('Not a property Configuration Studio edits');
+    expect(await refused(change({ definition: 'a.b', accessor: 'a', kind: 'text', value: 'x' }))).toBe('Not a property definition RID.');
     // A definition the object's type does not have (another type's property).
     expect(await refused(change({ definition: '1234567890123456789', accessor: 'note', kind: 'text', value: 'x' }))).toBe('Not a property of CeProcess.');
     expect(await refused(change({ definition: DEF.score, accessor: 'score', kind: 'number', value: '1' }))).toBe('Calculated by Extended Code');
@@ -44,7 +45,10 @@ describe('the gate', () => {
     // A historical property: right value, wrong kind.
     expect(await refused(change({ definition: DEF.enabled, accessor: 'enabled', kind: 'text', value: 'true' }))).toBe('The value kind does not match the property.');
     expect(await refused(change({ definition: DEF.owner, accessor: 'owner', kind: 'listItem', value: ITEMS[0].rid }))).toBe('The value kind does not match the property.');
-    expect(await refused(change({ definition: DEF.review, accessor: 'review', kind: 'text', value: '2026-01-01' }))).toBe('Editing dates comes in a later version');
+    // A plain date property: the date kind only, a real calendar date only.
+    expect(await refused(change({ definition: DEF.review, accessor: 'review', kind: 'text', value: '2026-01-01' }))).toBe('The value kind does not match the property.');
+    expect(await refused(change({ definition: DEF.review, accessor: 'review', kind: 'date', value: '2026-02-30' }))).toBe('Not a date (YYYY-MM-DD)');
+    expect(await refused(change({ definition: DEF.review, accessor: 'review', kind: 'date', value: 'date("2026-01-01")' }))).toBe('Not a date (YYYY-MM-DD)');
     // Accessor that does not match the definition (an injection attempt included).
     expect(await refused(change({ definition: DEF.note, accessor: 'weight', kind: 'text', value: 'x' }))).toBe('The accessor does not match the property definition.');
     expect(await refused(change({ definition: DEF.note, accessor: 'note := 1, x', kind: 'text', value: 'x' }))).toBe('The accessor does not match the property definition.');
@@ -118,6 +122,19 @@ describe('the gate', () => {
     // With the switch off every one of them is refused as historical.
     const off = checkCustomChanges(s, all, { historicalWrites: false });
     expect(off).toEqual({ ok: false, refused: all.map(c => ({ definition: c.definition, reason: 'Historical value: editing comes next' })) });
+  });
+
+  it('writes a custom date as date("YYYY-MM-DD") and "Not set" as a clear; a Historical date stays read-only', async () => {
+    const s = await schema();
+    const review = (value: string) => change({ definition: DEF.review, accessor: 'review', kind: 'date', value });
+    expect(checkCustomChanges(s, [review('2026-03-01')])).toEqual({ ok: true, lines: ['_o.change(review := date("2026-03-01"))'] });
+    expect(checkCustomChanges(s, [review(ABSENT)])).toEqual({ ok: true, lines: ['_o.clear(review)'] });
+    // A required date cannot be emptied.
+    s.definitions = { ...s.definitions, [DEF.review]: { configClass: 'DateMethodConfig', required: true } };
+    expect(checkCustomChanges(s, [review(ABSENT)]).ok).toBe(false);
+    // The Historical date class is not measured: not written.
+    s.definitions = { ...s.definitions, [DEF.review]: { configClass: 'HistoricalDateMethodConfig' } };
+    expect(checkCustomChanges(s, [review('2026-03-01')]).ok).toBe(false);
   });
 
   it('a historical list item is never cleared, although its definition allows blank', async () => {

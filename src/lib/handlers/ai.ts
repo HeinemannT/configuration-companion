@@ -30,7 +30,7 @@ import {
 } from '../ai/client';
 import { providerErrorSentence } from '../ai/provider-errors';
 import { buildChatSystem } from '../ai/sidebar-prompt';
-import { executeAiTool } from './ai-tools';
+import { createAiToolTurn, executeAiTool } from './ai-tools';
 import { buildWorkspacePrimer } from './ai-primer';
 import { openExtendedWindow } from '../editor';
 import {
@@ -51,6 +51,7 @@ import { reconcileProfileOrigins } from '../site-access';
 import { ChangeTicketLifecycle, type ChangePreviewScope, type ChangeTicketTargetContext } from '../ai/change-ticket';
 import type { ToolResult } from '../ai/tools';
 import { toolFailure, toolSuccess } from '../ai/tool-results';
+import { previewLogData } from '../ai/code-paging';
 import type { BmpClient } from '../bmp-client';
 import { openPanelOnTab } from '../companion-tabs';
 import {
@@ -95,16 +96,10 @@ function previewFailure(code: string, message: string): ToolResult {
 }
 
 function previewSuccess(content: string): ToolResult {
-  const log = content.slice(0, 7_000);
   return {
     content,
     isError: false,
-    structuredContent: toolSuccess('preview_ec', {
-      ok: true,
-      log,
-      hasWarning: false,
-      complete: log.length === content.length,
-    }),
+    structuredContent: toolSuccess('preview_ec', previewLogData(content, false)),
   };
 }
 
@@ -524,6 +519,7 @@ register('AI_CHAT_SEND', async (msg, _respond, meta) => {
       msg.envelope.sources.map(source => [source.object.rid, source.object]),
     );
     streamStarted = true;
+    const toolTurn = createAiToolTurn();
     const metrics = await streamChat({
       settings: ai,
       apiKey: key,
@@ -539,7 +535,7 @@ register('AI_CHAT_SEND', async (msg, _respond, meta) => {
       pageRid: msg.envelope.page?.rid,
       onEvent: emit,
       executeTool: async (call, signal) => {
-        const result = await executeAiTool(call, signal, msg.envelope, ctx);
+        const result = await executeAiTool(call, signal, msg.envelope, ctx, toolTurn);
         result.objects?.forEach(object => knownObjects.set(object.rid, object));
         return result;
       },

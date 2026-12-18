@@ -30,17 +30,26 @@ import {
 } from '../../lib/object-window-table';
 import type { ObjectWindowFocus, ObjectWindowOrigin, PropertyApplication, TypeSchemaProp } from '../../lib/types';
 import type { TypePropertySchema } from '../../lib/property-schema';
-import { refName, type AllowedObjectsState, type RefName } from './reference-edit';
+import { allowedMissesStored, CHOICES_UNREAD, refName, type AllowedObjectsState, type RefName } from './reference-edit';
 import type { ReferenceRowState } from './controller';
 import { decodeEcLiteral, isPropertyConfigClass } from '../../lib/property-config';
 import {
   buildSections, customValueText, NOT_SET, RELATIONS_NOTE, sectionOpen, sectionRowHay, type PropSection, type SectionRow,
 } from './prop-sections';
 import {
-  ABSENT, isEditKind, isReferenceKind, parseNumberInput, REASON_TEXT, referenceRids, type ListItem, type PropertyKind,
+  ABSENT, isEditKind, isReferenceKind, parseNumberInput, REASON_TEXT, referenceRids, storedValue, type ListItem, type PropertyKind,
 } from '../../lib/property-schema';
+import { buildMask, type MaskRow } from './mask/mask-model';
+import { KIND_GLYPH, renderMask, shortReason, type MaskHost, type MaskUi } from './mask/mask-view';
+import { emptyIfBlank, richEditor } from './mask/rich-editor';
+import { installPropTips, tipAttrs } from './prop-tip';
+import { calendarDateOf, formatCalendarDate, formatSystemTime } from '../../lib/calendar-date';
+import { richTextPlain, sanitizeRichText } from '../../lib/rich-text';
+import { pickMainCodeProp } from '../../lib/input-member-code';
+import { BUILTIN_REASON, builtinField } from '../../lib/builtin-properties';
+import { fieldLabel } from '../../lib/property-labels';
 
-const isTextKind = (k: PropertyKind) => k === 'text' || k === 'multiline';
+const isTextKind = (k: PropertyKind) => k === 'text' || k === 'multiline' || k === 'rich';
 import { identityBusinessIdError } from '../../lib/object-identity';
 import { colorLinkBid } from '../../lib/color-util';
 import { fileLinkText, isFileLinkProp } from '../../lib/file-link-props';
@@ -48,8 +57,8 @@ import {
   colorLinkEditor, enumEditor, numberEditor, propertyAccessorEditor, sliderEditor, stringEditor, textAreaEditor,
   displayValue as draftDisplay, type EnumOption, type PropEditorContext,
 } from '../../lib/property-editors';
-import type { PropDef } from '../../lib/pane-schema';
-import { CODE_CAP_LINES, formatCount, keysReadBy, renderCode } from '../../editor-core/code-view';
+import { findPropDef, type PropDef } from '../../lib/pane-schema';
+import { CODE_CAP_LINES, CODE_INLINE_LIMIT, formatCount, keysReadBy, markText, queryRanges, renderCode } from '../../editor-core/code-view';
 import type { CodeEditorFactory, CodeEditorHandle } from './code-edit';
 import { baseText, canReset, editability, readOnlyReason, templateRidOf, type DraftEntry, type DraftView } from './draft';
 import { compareFailed, overrides, overrideState, type OverrideState } from './override-diff';
@@ -60,6 +69,7 @@ import { ACCESS_ACTIONS } from '../../lib/access-mode';
 import type { CodeRefCache } from '../../lib/code-ref-client';
 import type { RefTarget } from '../../lib/code-ref-resolve';
 import { RefUi, type RefCtx, type RefUiState } from '../../editor-core/code-links';
+import { landingLine } from '../../editor-core/text-nav';
 import { coverageText, SEARCH_NOW_LABEL, type Coverage } from '../../lib/coverage-line';
 import { useSummary } from '../../lib/use-summary';
 import { failedNote, failureBlock, unreadValue } from '../../lib/failure-form';
@@ -260,6 +270,10 @@ export interface ViewHandlers {
   /** Stage the objects of a reference row (none: "Not set"); returns the
    *  refusal in words (controller.editReferences). */
   editReferences?(rid: string, prop: string, rids: readonly string[]): string | undefined;
+  /** A code property the property mask edits on the code route (controller.maskCode). */
+  maskCode?(rid: string, prop: string): boolean;
+  /** Read the server's property labels again, or remove the stored copy. */
+  labels?(action: 'refresh' | 'remove'): Promise<string | undefined> | void;
   revert(rid: string, prop: string): void;
   /** Stage or cancel "reset override to the template value". */
   toggleReset(rid: string, prop: string, base: string): void;
@@ -338,6 +352,8 @@ interface PropEdit {
   text: string;
   start: string;
   error?: string;
+  /** A field in place (text, number, date): nothing else is drawn open for it. */
+  live?: boolean;
   /** Reference editor: the highlighted option and the list's scroll. */
   active?: number;
   scroll?: number;
@@ -354,6 +370,9 @@ interface CodeEdit {
 }
 
 const NARROW_PX = 720;
+/** Below this window width the structure starts hidden beside the mask (its
+ *  toggle in the header), so the mask gets the room for two columns. */
+export const DOCK_PX = 1100;
 const TREE_MIN_PX = 180;
 const DETAIL_MIN_PX = 320;
 const TREE_WIDTH_KEY = 'crev-ow-tree-w';
@@ -436,14 +455,11 @@ export function propLabel(
 
 // ── the view ─────────────────────────────────────────────────────
 
-/** The small glyph in front of a property's name and its word (the
- *  glyph's title): what kind of value the property holds. */
-const KIND_GLYPH: Readonly<Record<PropertyKind, readonly [string, string]>> = {
-  text: ['k-text', 'Text'], multiline: ['i-list', 'Long text'], rich: ['i-list', 'Rich text'],
-  number: ['k-num', 'Number'], boolean: ['k-bool', 'Yes or no'], choice: ['k-choice', 'Choice'], listItem: ['k-choice', 'List item'],
-  reference: ['i-link', 'Reference'], referenceList: ['k-refs', 'List of references'], principal: ['i-user', 'User or group'],
-  date: ['k-date', 'Date'], code: ['k-code', 'Code'], file: ['k-file', 'File'], other: ['k-other', 'Other'],
-};
+/** Types whose members (an input set's buttons, labels and inputs; a
+ *  button group's buttons) are listed under the header with their main code. */
+const MEMBER_TYPES = new Set(['InputSet', 'ButtonGroup']);
+/** Members listed at most; the tree holds every one. */
+const MEMBERS_MAX = 40;
 /** Characters of a read-only text the row holds at most. */
 const LONG_TEXT_MAX = 2000;
 
@@ -479,6 +495,10 @@ export class ObjectWindowView {
   /** Identity field being edited from its pencil. */
   private idEdit: { rid: string; prop: 'name' | 'id'; value: string; error?: string } | null = null;
   private propEdit: PropEdit | null = null;
+  /** The user's choice for the structure pane in this window (null: by width). */
+  private treeDock: boolean | null = null;
+  /** A chip's × pressed before the allowed objects were read (refField). */
+  private pendingRefRemove: { rid: string; prop: string; target: string } | null = null;
   private codeEdit: CodeEdit | null = null;
   /** The draft generation last seen (DraftView.generation; -1: none yet). */
   private draftGeneration = -1;
@@ -559,6 +579,9 @@ export class ObjectWindowView {
     });
     if (this.userTreeWidth) this.shell.dataset.treeW = 'user';
     root.append(this.shell);
+    // Property names anywhere in the window: the technical name on a quick tip, a click copies it.
+    installPropTips(root.ownerDocument, text => this.handlers.copy(text));
+    root.ownerDocument.defaultView?.addEventListener('resize', () => this.syncDock());
     this.trailEl = attrs(el('nav', 'ow-trail'), { 'aria-label': 'Trail' });
     this.refUi = new RefUi({
       cache: () => this.model?.refs ?? null,
@@ -823,9 +846,10 @@ export class ObjectWindowView {
   }
 
   /** Containers in a presenting template start folded. */
-  private collapsedByDefault(p: ObjectRootPayload | null = this.model?.presented?.payload ?? null): string[] {
-    if (!p) return [];
-    return Object.values(p.nodes).filter(o => o.type === 'Container').map(o => o.rid);
+  /** One default for the structure: every node open (the template that
+   *  presents a data object too). The user's own folds are kept per root. */
+  private collapsedByDefault(_p: ObjectRootPayload | null = null): string[] {
+    return [];
   }
 
   /** Root is a data object: grouped tree, property list, no Template | Instance. */
@@ -833,15 +857,47 @@ export class ObjectWindowView {
     return isDataObject(this.model?.payload?.root);
   }
 
+  /** The tree is a drawer behind the Structure button: in a narrow window,
+   *  and for an object that is one item (a single script: no children, nothing
+   *  presenting it), where a pane would take a third of the width for one row. */
   private isNarrow(): boolean {
-    return this.shell.clientWidth > 0 && this.shell.clientWidth < NARROW_PX;
+    return this.shell.dataset.single === 'true' || (this.shell.clientWidth > 0 && this.shell.clientWidth < NARROW_PX);
+  }
+
+  /** `data-single` on the window while the structure is the object alone. */
+  private syncSingle(): void {
+    const single = !!this.tree && Object.keys(this.tree.nodes).length === 1 && !this.isDataRoot();
+    if (single) this.shell.dataset.single = 'true';
+    else delete this.shell.dataset.single;
+  }
+
+  /** The structure pane beside the mask: shown or hidden. The user's choice
+   *  holds for this window; until then it follows the width (DOCK_PX). Not
+   *  used where the structure is an overlay (narrow window, one object). */
+  private syncDock(): void {
+    const w = this.shell.clientWidth;
+    if (!w) return;
+    if (this.isNarrow()) { delete this.shell.dataset.dock; this.syncTreeBtn(); return; }
+    this.shell.dataset.dock = (this.treeDock ?? w >= DOCK_PX) ? 'on' : 'off';
+    this.syncTreeBtn();
+  }
+
+  private syncTreeBtn(): void {
+    const shown = this.isNarrow() ? this.shell.dataset.tree === 'open' : this.shell.dataset.dock !== 'off';
+    this.head.querySelector<HTMLElement>('.ow-tree-btn')?.setAttribute('aria-expanded', String(shown));
+  }
+
+  private toggleTree(): void {
+    if (this.isNarrow()) { this.setTreeOpen(this.shell.dataset.tree !== 'open'); return; }
+    this.treeDock = this.shell.dataset.dock === 'off';
+    this.syncDock();
   }
 
   private setTreeOpen(open: boolean): void {
     const was = this.shell.dataset.tree === 'open';
     this.shell.dataset.tree = open ? 'open' : 'closed';
     const btn = this.head.querySelector<HTMLElement>('.ow-tree-btn');
-    btn?.setAttribute('aria-expanded', String(open));
+    this.syncTreeBtn();
     if (!this.isNarrow() || open === was) return;
     // The overlay takes focus while open and hands it back to the control
     // that opened it when it closes.
@@ -948,14 +1004,23 @@ export class ObjectWindowView {
     const nameEl = el('span', `ow-head-name${name ? '' : pending ? ' ow-pending' : ' unnamed'}`,
       name || bid || (pending ? 'Loading…' : '(unnamed)'));
     nameEl.title = name;
-    const treeBtn = button('ow-tree-btn', undefined, () => this.setTreeOpen(this.shell.dataset.tree !== 'open'),
+    const treeBtn = button('ow-tree-btn', undefined, () => this.toggleTree(),
       icon('i-tree'), el('span', 'ow-tree-lbl', 'Structure'), icon('i-chev', 'ic-sm'));
-    attrs(treeBtn, { 'aria-label': 'Structure', 'aria-expanded': String(this.shell.dataset.tree === 'open'), 'aria-controls': 'ow-struct' });
+    const treeShown = this.isNarrow() ? this.shell.dataset.tree === 'open' : this.shell.dataset.dock !== 'off';
+    attrs(treeBtn, { 'aria-label': 'Structure', 'aria-expanded': String(treeShown), 'aria-controls': 'ow-struct' });
     const pin = m.phase === 'ready' && m.canPin && this.handlers.togglePin
       ? attrs(button(`ui-ibtn ow-pin${m.pinned ? ' on' : ''}`, m.pinned ? 'Unpin: remove from Browse’s Pinned list' : 'Pin: keep in Browse’s Pinned list',
         () => this.handlers.togglePin?.(), icon('i-pin')), { 'aria-pressed': String(!!m.pinned) })
       : '';
-    const kids: Kids = [tile, nameEl, type ? el('span', 'ow-head-kind', typeLabel(type)) : '', pin, el('span', 'ow-grow'),
+    // The root selected (not as its template): this row is its header, with
+    // the rename pencil, the ID chip and the Copy menu; the detail pane
+    // repeats none of it.
+    const rootObj = this.rootHeaderObj();
+    const ids: Kids = rootObj ? this.idChips(rootObj, false) : [];
+    const rootName = rootObj ? this.nameLine(this.tree!.nodes[this.tree!.rootRid], rootObj) : null;
+    rootName?.querySelector('h2')?.classList.add('ow-head-name');
+    const kids: Kids = [tile, rootName ?? nameEl,
+      type ? el('span', 'ow-head-kind', typeLabel(type)) : '', ...ids, pin, el('span', 'ow-grow'),
       m.phase === 'ready' ? treeBtn : ''];
     // A data object's template presents it; it is not a model template, so
     // Template | Instance does not apply.
@@ -969,6 +1034,17 @@ export class ObjectWindowView {
       kids.push(seg);
     }
     this.head.replaceChildren(...kids.filter((k): k is Node | string => !!k));
+  }
+
+  /** The root object when the window head is the selection's header: the
+   *  root selected, read in full, not shown as its template. */
+  private rootHeaderObj(): FullObject | null {
+    const st = this.state();
+    if (!this.tree || !st || this.model?.target === 'template' || this.accessOn()) return null;
+    const rootRid = this.tree.rootRid;
+    if ((this.tree.nodes[st.selected] ? st.selected : rootRid) !== rootRid) return null;
+    const obj = this.shownObj(this.tree.nodes[rootRid]);
+    return obj && !obj.lite ? obj : null;
   }
 
   private renderCrumbs(): void {
@@ -1131,11 +1207,12 @@ export class ObjectWindowView {
 
   private renderBar(): void {
     const m = this.model!;
-    if (m.phase !== 'ready') { this.bar.hidden = true; return; }
-    this.bar.hidden = false;
     const n = m.draft.count();
+    // Shown only while there is something to save, a save runs, or its result stands.
+    if (m.phase !== 'ready' || (!n && !m.saving && !m.saveNote)) { this.bar.hidden = true; return; }
+    this.bar.hidden = false;
     const failed = m.draft.items().map(i => i.rid).filter((r, i, a) => a.indexOf(r) === i && m.draft.errorFor(r));
-    const long = m.saving ? `Saving ${n} change${n === 1 ? '' : 's'}…` : n ? `${n} unsaved change${n === 1 ? '' : 's'}` : (m.saveNote ?? 'No unsaved changes');
+    const long = m.saving ? `Saving ${n} change${n === 1 ? '' : 's'}…` : n ? `${n} change${n === 1 ? '' : 's'}` : (m.saveNote ?? '');
     // The narrowest frame shows the short form ("1 unsaved") instead of cutting the long one.
     const shortText = !m.saving && n ? `${n} unsaved` : long;
     const msg = el('span', `ow-bar-msg${n ? '' : ' clean'}`, attrs(el('i', 'ow-dia'), { 'aria-hidden': 'true' }),
@@ -1144,9 +1221,16 @@ export class ObjectWindowView {
     if (n && !m.saving && failed.length) {
       const names = failed.map(r => this.objName(r)).join(', ');
       kids.push(attrs(el('span', 'ow-bar-err', `Not saved: ${names}`), { title: failed.map(r => `${this.objName(r)}: ${m.draft.errorFor(r)}`).join('\n') }));
-    } else if (n === 1 && !m.saving) {
-      const it = m.draft.items()[0];
-      kids.push(el('span', 'ow-bar-where', `${this.labelOf(it.rid, it.prop)} on ${this.objName(it.rid)}`));
+    } else if (n && !m.saving) {
+      // The changed properties by name (two at most, then how many more),
+      // each with the quick tip; the object only where it is not the one shown.
+      const items = m.draft.items();
+      const shown = this.state()?.selected;
+      const names = items.slice(0, 2).map((it, i) => {
+        const other = it.rid !== shown ? ` on ${this.objName(it.rid)}` : '';
+        return [i ? ', ' : '', attrs(el('span', 'ow-bar-prop', this.labelOf(it.rid, it.prop)), tipAttrs({ accessor: this.accessorOf(it.rid, it.prop) })), other];
+      }).flat();
+      kids.push(el('span', 'ow-bar-where', ...names, items.length > 2 ? ` +${items.length - 2} more` : ''));
     }
     // BMP does not re-render after an out-of-band save: offer the reload.
     if (!n && !m.saving && (m.saveNote?.startsWith('Saved') || m.saveNote === unknownOutcomeLine('saved')) && this.handlers.reloadPage) {
@@ -1172,8 +1256,22 @@ export class ObjectWindowView {
     return n.state === 'pending' ? 'object' : n.text;
   }
 
+  /** A property's technical name: a custom property's accessor, else the key. */
+  private accessorOf(rid: string, prop: string): string {
+    if (!isCustomKey(prop)) return prop;
+    const obj = this.nodeObj(rid) ?? this.model?.templates[rid]?.obj;
+    const schema = obj ? this.model?.schemas?.[obj.type]?.schema : undefined;
+    const f = schema?.fields.find(x => x.customField === true && x.id === prop);
+    return f ? f.businessId || f.name : prop;
+  }
+
+  /** A property's label as its mask row shows it (Configuration Studio's,
+   *  from the type's schema), else the window's own. */
   private labelOf(rid: string, prop: string): string {
     const obj = this.nodeObj(rid) ?? this.model?.templates[rid]?.obj;
+    const schema = obj ? this.model?.schemas?.[obj.type]?.schema : undefined;
+    const f = schema ? (isCustomKey(prop) ? schema.fields.find(x => x.customField === true && x.id === prop) : builtinField(schema, prop)) : undefined;
+    if (schema && f) return fieldLabel(f, schema.labels).text;
     return EXPRESSIONS[prop]?.label ?? propLabel(obj ?? { type: '' }, prop, this.model?.labels, this.model?.summaries);
   }
 
@@ -1257,6 +1355,8 @@ export class ObjectWindowView {
       this.treeNote.textContent = '';
       return;
     }
+    this.syncSingle();
+    this.syncDock();
     const rootInfo = typeInfo(this.tree.nodes[this.tree.rootRid].obj?.type ?? '');
     const slots = rootInfo.slots;
     const q = st.filter.trim().toLowerCase();
@@ -1264,8 +1364,9 @@ export class ObjectWindowView {
     const headSlots = acc
       ? attrs(el('span', 'ow-slots', el('span', 'd'), ...ACCESS_ACTIONS.map(a => attrs(el('span', 'm', a.letter), { title: a.label }))),
         { title: ACCESS_ACTIONS.map(a => `${a.letter} = ${a.label}`).join(', ') })
-      : attrs(el('span', 'ow-slots', el('span', 'd'), ...slots.map(s => attrs(el('span', 'm', s.letter), { title: s.name }))),
-        { title: slots.map(s => `${s.letter} = ${s.name}`).join(', ') || undefined });
+      // The letters in words, on the hover of all three: "Show · Enable · After".
+      : attrs(el('span', 'ow-slots', el('span', 'd'), ...slots.map(s => el('span', 'm', s.letter))),
+        { title: slots.length ? `${slots.map(s => s.name.replace(/ expression$/i, '')).join(' · ')} expression\n${slots.map(s => `${s.letter}: ${s.name}`).join('\n')}\nA highlighted letter: that code is set` : undefined });
     const headRow = el('div', 'ow-tree-head', el('span', '', 'Structure'), headSlots);
     const list = this.visible();
     // Before the rows: newer data drops older results, so no stale cell is drawn.
@@ -1431,8 +1532,15 @@ export class ObjectWindowView {
     const editorFocused = !!this.codeEdit?.handle && !!active && this.codeEdit.handle.el.contains(active);
 
     this.renderTrail(st);
-    const parts: Node[] = [this.trailEl, this.subHeader(node, obj)];
+    // The head holds the root's name and ID: draw it with this render.
+    this.renderHead();
+    // The trail shows a path or the search that opened the window; one
+    // step alone repeats the header.
+    const trail = st.trail.length > 1 || !!m.origin;
+    const parts: Node[] = [...(trail ? [this.trailEl] : []), this.subHeader(node, obj)];
     const isTemplate = node.rid === this.tree.rootRid && m.target === 'template';
+    const schema = obj && !obj.lite ? m.schemas?.[obj.type]?.schema : undefined;
+    let maskKeys: Set<string> | undefined;
     if (obj?.lite) {
       // The row's facts only: the node is read in full now (once).
       parts.push(el('div', 'ow-quiet ow-pad-y', 'Loading…'));
@@ -1452,21 +1560,37 @@ export class ObjectWindowView {
         const mapped = this.mappedProperty(obj, node);
         if (mapped) parts.push(mapped);
       }
-      const behaviour = this.behaviour(obj, info, node);
-      const props = data ? null : this.curated(obj, info);
+      const members = this.members(obj, node);
+      if (members) parts.push(members);
       const calls = this.callsSection(obj, info);
-      for (const part of info.settingsFirst ? [props, behaviour, calls] : [behaviour, calls, props]) if (part) parts.push(part);
-      const layout = this.layoutGroup(obj, info);
-      if (layout) parts.push(layout);
-      parts.push(data ? this.propList(obj, node) : this.allProperties(obj, info));
+      if (schema) {
+        // The property mask: every property Configuration Studio edits, from
+        // the type's schema, code included (in its group, as one-line rows).
+        // A code property the mask does not hold keeps its block on top.
+        const mask = this.mask(obj, node, schema);
+        maskKeys = mask.keys;
+        const behaviour = this.behaviour(obj, info, node, mask.keys);
+        // What the code calls follows the mask, where the code rows are.
+        for (const part of [behaviour, mask.el, calls]) if (part) parts.push(part);
+      } else {
+        const behaviour = this.behaviour(obj, info, node);
+        // No schema (still loading, or it could not be read): the table's view.
+        const props = data ? null : this.curated(obj, info);
+        for (const part of info.settingsFirst ? [props, behaviour, calls] : [behaviour, calls, props]) if (part) parts.push(part);
+        const layout = this.layoutGroup(obj, info);
+        if (layout) parts.push(layout);
+        parts.push(data ? this.propList(obj, node) : this.allProperties(obj, info));
+      }
     }
     const apps = obj && !isTemplate ? this.applicationsSection(obj) : null;
     if (apps) parts.push(apps);
-    // A data object's Relations are one of its property sections.
-    const rel = isTemplate || (obj && isDataObject(obj)) ? null : this.relations(node);
+    // A data object's Relations are one of its property sections (table's view).
+    // With the mask, custom references are its rows, not relations.
+    const rel = isTemplate || (obj && isDataObject(obj) && !schema) ? null : this.relations(node, false, !!schema, maskKeys);
     if (rel) parts.push(rel);
     this.detail.replaceChildren(...parts);
     this.detail.scrollTop = keepScroll ? top : 0;
+    fitPops(this.detail);
     if (!keepScroll) this.handlers.selected?.(obj);
     this.renderedDetailFor = renderKey;
     if (editorFocused) this.codeEdit?.handle?.focus();
@@ -1545,7 +1669,8 @@ export class ObjectWindowView {
       const cur = i === steps.length - 1;
       const inTree = !!this.tree?.nodes[s.rid];
       const f = this.model?.focus;
-      const at = cur && f && f.rid === s.rid ? ` · ${f.prop} · line ${f.line}` : '';
+      const fc = f && this.tree?.nodes[f.rid]?.obj?.props[f.prop]?.text;
+      const at = cur && f && f.rid === s.rid ? ` · ${f.prop} · line ${fc ? landingLine(fc, f.line, f.text) : f.line}` : '';
       const a = button(`ow-trail-a${cur ? ' cur' : ''}${i === 0 ? ' first' : ''}`, undefined, () => go(s, i),
         icon(this.stepIcon(s.rid), 'ic-sm'), el('span', '', `${this.stepName(s.rid)}${at}`));
       a.title = title(s);
@@ -1646,18 +1771,27 @@ export class ObjectWindowView {
     void Promise.all(missing.map(h => cache.requestCode(h.rid, h.rid === target.rid ? target.codeProp : undefined))).then(go);
   }
 
+  /** The selected object's header: one row of its type icon, name (the
+   *  pencil on hover), type, ID chip (a click copies it; the RID on hover)
+   *  and the Copy menu; under it only what is not always there (reached
+   *  from, a save error). */
   private subHeader(node: StructureNode, obj: FullObject | null): HTMLElement {
     const info = typeInfo(obj?.type ?? node.obj?.type ?? '');
     const q = (obj && info.qualifier ? info.qualifier(obj) : '')
       || (info.divider && info.divider !== 'heading' ? this.leads[node.rid] ?? '' : '');
     const isRoot = node.rid === this.tree?.rootRid;
     const isTemplate = isRoot && this.model?.target === 'template';
-    const kind = el('div', 'ow-sub-kind', dot(info.fam), el('span', '', typeLabel(obj?.type ?? '')),
+    const tile = el('span', 'ow-sub-tile', icon(info.icon, 'ic-sm'));
+    tile.style.background = `var(${info.fam})`;
+    const kind = el('div', 'ow-sub-kind', el('span', '', typeLabel(obj?.type ?? node.obj?.type ?? '')),
       q ? el('span', 'mid', '·') : '', q ? el('code', '', q) : '',
-      isTemplate ? el('span', 'ow-tag', 'Template') : '', el('span', 'ow-grow'),
-      isRoot ? '' : attrs(button('ow-link plain', undefined, () => this.handlers.navigate(node.rid, this.state()?.trail), icon('i-ownwin', 'ic-sm'), 'Open as root'),
-        { title: 'Open this object as the window root. Back returns here.' }));
-    const parts: Node[] = [kind, this.nameLine(node, obj)];
+      isTemplate ? el('span', 'ow-tag', 'Template') : '');
+    const ids = el('div', 'ow-sub-ids', ...(obj ? this.idChips(obj, isTemplate) : [this.copyMenu('', node.rid)]));
+    const open = isRoot ? '' : attrs(button('ow-link plain ow-sub-root', undefined, () => this.handlers.navigate(node.rid, this.state()?.trail), icon('i-ownwin', 'ic-sm'), 'Open as root'),
+      { title: 'Open this object as the window root. Back returns here.' });
+    // The root's header is the window head (renderHead): only what is not always there stays here.
+    const inHead = isRoot && obj === this.rootHeaderObj();
+    const parts: Node[] = inHead ? [] : [el('div', 'ow-sub-row', tile, this.nameLine(node, obj), kind, ids, el('span', 'ow-grow'), open)];
     const st = this.state();
     const last = st?.trail[st.trail.length - 1];
     if (st && last?.rid === node.rid && last.from) {
@@ -1669,20 +1803,6 @@ export class ObjectWindowView {
       back.setAttribute('aria-label', `Reached from ${this.stepName(from.rid)}, ${this.fromWhere(from)}. Go there`);
       parts.push(el('div', 'ow-from', 'Reached from ', back, `, ${this.fromWhere(from)}`));
     }
-    const ids = el('div', 'ow-sub-ids');
-    if (obj) {
-      // A linked instance whose ID differs from its template's: both IDs.
-      const tplRid = isTemplate ? undefined : templateRidOf(obj);
-      const tplBid = tplRid ? this.resolve(tplRid).businessId : '';
-      const both = !!tplBid && tplBid !== this.current(obj, 'id');
-      if (both) ids.append(this.chip('Template ID', tplBid, { businessId: tplBid, rid: tplRid }));
-      const idChip = this.idChip(obj, both ? 'Instance ID' : 'ID');
-      if (idChip) ids.append(idChip);
-      ids.append(this.chip('RID', obj.rid, { rid: obj.rid }), this.copyMenu(obj.businessId, obj.rid));
-    } else {
-      ids.append(this.chip('RID', node.rid, { rid: node.rid }));
-    }
-    parts.push(ids);
     const err = obj ? this.model?.draft.errorFor(obj.rid) : undefined;
     if (err) parts.push(attrs(el('div', 'ow-save-err', attrs(el('span', 'ow-err-mark', '!'), { 'aria-hidden': 'true' }), el('span', '', `Not saved: ${err}`)), { role: 'alert' }));
     return el('div', 'ow-sub', ...parts);
@@ -1702,16 +1822,44 @@ export class ObjectWindowView {
       return line;
     }
     const value = this.current(obj, 'name');
-    line.append(el('h2', value ? 'ow-sel' : 'ow-sel unnamed', value || '(unnamed)'));
+    line.append(attrs(el('h2', value ? 'ow-sel' : 'ow-sel unnamed', value || '(unnamed)'), { title: value || 'No name' }));
     if (this.editable(obj, 'name')) {
-      line.append(button('ui-ibtn', 'Rename', () => this.startIdentity(obj, 'name'), icon('i-pencil')));
+      line.append(button('ui-ibtn ui-ibtn-sm ow-rename', 'Rename', () => this.startIdentity(obj, 'name'), icon('i-pencil')));
     }
     const e = this.entry(obj.rid, 'name');
     if (e) line.append(this.unsavedTag(obj.rid, 'name', `was ${e.base || '(unnamed)'}`));
     return line;
   }
 
-  /** Business ID chip; its pencil is the only way to edit the ID. */
+  /** The ID chip (a linked instance whose ID differs from its template's:
+   *  both IDs) and the Copy menu. */
+  private idChips(obj: FullObject, isTemplate: boolean): Node[] {
+    const out: Node[] = [];
+    const tplRid = isTemplate ? undefined : templateRidOf(obj);
+    const tplBid = tplRid ? this.resolve(tplRid).businessId : '';
+    const both = !!tplBid && tplBid !== this.current(obj, 'id');
+    if (both) out.push(this.idCopyChip('Template ID', tplBid, tplRid!));
+    const idChip = this.idChip(obj, both ? 'Instance ID' : 'ID');
+    if (idChip) out.push(idChip);
+    out.push(this.copyMenu(obj.businessId, obj.rid));
+    return out;
+  }
+
+  /** An ID chip a click copies; the RID on its hover. */
+  private idCopyChip(label: string, businessId: string, rid: string): HTMLElement {
+    const chip = attrs(el('span', 'ow-chip ow-chip-copy', el('span', 'k', label), el('span', 'v', businessId || '(none)')), {
+      role: 'button', tabindex: '0', title: `Click to copy the ID\nRID ${rid}`, 'aria-label': `${label} ${businessId}. Copy`,
+    });
+    const copy = (ev: Event) => {
+      if ((ev.target as Element | null)?.closest('.ow-chip-acts')) return;
+      if (businessId) this.copy(businessId, chip);
+    };
+    chip.addEventListener('click', copy);
+    chip.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); copy(ev); } });
+    return chip;
+  }
+
+  /** Business ID chip; its pencil (on hover) is the only way to edit the ID. */
   private idChip(obj: FullObject, label = 'ID'): HTMLElement | null {
     const editable = !!this.editable(obj, 'id');
     const edit = this.idEdit?.rid === obj.rid && this.idEdit.prop === 'id' ? this.idEdit : null;
@@ -1721,10 +1869,10 @@ export class ObjectWindowView {
     }
     const value = this.current(obj, 'id');
     if (!value && !editable) return null;
-    const chip = this.chip(label, value, { businessId: value, rid: obj.rid });
+    const chip = this.idCopyChip(label, value, obj.rid);
     if (editable) {
       // The pencil shows only while the chip is hovered or holds focus.
-      chip.querySelector('.ow-chip-acts')!.prepend(button('ow-chip-btn ow-chip-edit', 'Edit ID', () => this.startIdentity(obj, 'id'), icon('i-pencil')));
+      chip.append(el('span', 'ow-chip-acts', button('ow-chip-btn ow-chip-edit', 'Edit ID', () => this.startIdentity(obj, 'id'), icon('i-pencil'))));
     }
     const e = this.entry(obj.rid, 'id');
     if (!e) return chip;
@@ -1736,7 +1884,8 @@ export class ObjectWindowView {
     this.closeEdits(true);
     this.idEdit = { rid: obj.rid, prop, value: this.current(obj, prop) };
     this.renderDetail();
-    const input = this.detail.querySelector<HTMLInputElement>(prop === 'name' ? '.ow-name-input' : '.ow-id-input');
+    // In the window head (the root) or the detail pane's header.
+    const input = this.root.querySelector<HTMLInputElement>(prop === 'name' ? '.ow-name-input' : '.ow-id-input');
     input?.focus();
     input?.select();
   }
@@ -1753,7 +1902,7 @@ export class ObjectWindowView {
       if (error) {
         this.idEdit = { ...this.idEdit, value: input.value, error };
         this.renderDetail();
-        const again = this.detail.querySelector<HTMLInputElement>(`.${cls}`);
+        const again = this.root.querySelector<HTMLInputElement>(`.${cls}`);
         again?.focus();
         return;
       }
@@ -1783,7 +1932,7 @@ export class ObjectWindowView {
     return el('span', 'ow-tag-edit',
       attrs(el('i', 'ow-dia'), { 'aria-hidden': 'true' }), 'Unsaved',
       was ? attrs(el('span', 'ow-was', was), { title: was }) : '',
-      button('ow-link', `Revert ${label}`, () => this.handlers.revert(rid, prop), icon('i-undo', 'ic-sm'), 'Revert'));
+      button('ow-link', `Revert ${label}`, () => this.revertProp(rid, prop), icon('i-undo', 'ic-sm'), 'Revert'));
   }
 
   /** Identity chip: key, value, then its icons right after the value. */
@@ -1815,8 +1964,8 @@ export class ObjectWindowView {
       menu.dataset.open = String(open);
       btn.setAttribute('aria-expanded', String(open));
       if (open) menu.querySelector<HTMLElement>('button')?.focus();
-    }, icon('i-copy', 'ic-sm ic-copy'), icon('i-check', 'ic-sm ic-ok'), 'Copy', icon('i-chev', 'ic-sm'));
-    attrs(btn, { 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
+    }, icon('i-copy', 'ic-sm ic-copy'), icon('i-check', 'ic-sm ic-ok'), el('span', 'ow-menu-lbl', 'Copy'), icon('i-chev', 'ic-sm'));
+    attrs(btn, { 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Copy' });
     for (const [label, value] of items) {
       const item = button('', undefined, () => { this.closeMenus(); this.copy(value, btn); btn.focus(); }, el('span', '', label), el('code', '', value));
       item.setAttribute('role', 'menuitem');
@@ -1850,8 +1999,8 @@ export class ObjectWindowView {
       .filter(Boolean);
   }
 
-  private behaviour(obj: FullObject, info: TypeInfo, node: StructureNode): HTMLElement | null {
-    const blocks = blocksFor(info, obj);
+  private behaviour(obj: FullObject, info: TypeInfo, node: StructureNode, inMask?: ReadonlySet<string>): HTMLElement | null {
+    const blocks = blocksFor(info, obj).filter(p => !inMask?.has(p));
     if (!blocks.length) return null;
     const keys = this.siblingKeys(node);
     const parts = blocks.map(p => this.block(obj, p, keys, node));
@@ -1871,7 +2020,7 @@ export class ObjectWindowView {
     if (!e) return sw;
     sw.classList.add('dirty');
     return el('span', 'ow-gate', sw, dia(`${label} unsaved`),
-      button('ui-ibtn ui-ibtn-sm', `Revert ${label}`, () => this.handlers.revert(obj.rid, gateProp), icon('i-undo')));
+      button('ui-ibtn ui-ibtn-sm', `Revert ${label}`, () => this.revertProp(obj.rid, gateProp), icon('i-undo')));
   }
 
   private block(obj: FullObject, prop: string, siblingKeys: string[], node: StructureNode): HTMLElement {
@@ -1891,7 +2040,8 @@ export class ObjectWindowView {
     }
     const st = this.state()!;
     const key = `${obj.rid}:${prop}`;
-    const landing = this.model?.focus && this.model.focus.rid === obj.rid && this.model.focus.prop === prop ? this.model.focus : null;
+    const focus = this.model?.focus && this.model.focus.rid === obj.rid && this.model.focus.prop === prop ? this.model.focus : null;
+    const landing = focus ? { ...focus, line: landingLine(code, focus.line, focus.text) } : null;
     // Landing past the first lines: the block opens to show it.
     if (landing && landing.seq !== this.focusShown && landing.line > CODE_CAP_LINES) st.expanded.add(key);
     const open = st.expanded.has(key);
@@ -1905,21 +2055,26 @@ export class ObjectWindowView {
       right.append(button('ow-link', 'Finish editing', () => this.finishCode(), icon('i-check', 'ic-sm'), 'Done'));
     } else {
       reads = def.plain ? [] : keysReadBy(code, siblingKeys);
-      const opts = { plain: def.plain, keys: new Set(reads), label: def.label, ...(draft ? { orig: saved } : {}) };
+      // A search landing draws long code to its line (code-view.ts `reveal`).
+      const opts = { plain: def.plain, keys: new Set(reads), label: def.label, ...(draft ? { orig: saved } : {}), ...(landing ? { reveal: landing.line } : {}) };
       // References are links (read mode): hover or focus shows the card,
       // click peeks under the line, Ctrl/Cmd+Click opens the target here.
       const view = this.model?.refs && !def.plain
         ? this.refUi.code(code, { rid: obj.rid, prop, path: `${obj.rid}.${prop}`, chain: [], depth: 0 }, opts)
         : renderCode(code, opts);
-      const capped = !view.truncated && view.lines > CODE_CAP_LINES;
-      right.append(el('span', 'cnt', `${formatCount(view.lines)} ${view.lines === 1 ? 'line' : 'lines'}${view.truncated ? ` · ${formatCount(view.chars)} chars` : ''}`));
+      // Long code is long by its size, not by how much a landing drew: the
+      // block offers the same controls with and without a landing (Copy and
+      // Edit only below the inline limit; the rest opens in the editor).
+      const long = view.truncated || code.length > CODE_INLINE_LIMIT;
+      const capped = !long && view.lines > CODE_CAP_LINES;
+      right.append(el('span', 'cnt', `${formatCount(view.lines)} ${view.lines === 1 ? 'line' : 'lines'}${long ? ` · ${formatCount(view.chars)} chars` : ''}`));
       if (capped) {
         right.append(button('ui-ibtn', open ? 'Collapse' : `Expand to all ${view.lines} lines`, () => {
           if (st.expanded.has(key)) st.expanded.delete(key); else st.expanded.add(key);
           this.renderDetail();
         }, icon(open ? 'i-collapse' : 'i-expand')));
       }
-      if (!view.truncated) {
+      if (!long) {
         const cb = button('ui-ibtn', 'Copy code', () => this.copy(code, cb), icon('i-copy', 'ic-copy'), icon('i-check', 'ic-ok'));
         right.append(cb);
         if (editable) right.append(button('ui-ibtn', `Edit ${def.label}`, () => this.startCode(obj, prop, code), icon('i-pencil')));
@@ -1945,6 +2100,10 @@ export class ObjectWindowView {
     if (!row) return;
     row.classList.add('hot');
     row.setAttribute('aria-current', 'location');
+    // The searched text, marked on the line as Code Search marks it.
+    const origin = this.model?.origin;
+    const c = row.querySelector<HTMLElement>(':scope > .c');
+    if (c && origin?.mode === 'text' && origin.query) markText(c, queryRanges(c.textContent ?? '', origin.query));
     // The window renders again while the object loads (each time with a new row), so the line is
     // revealed on every render for a short while after the landing, not only on the first.
     if (this.focusShown !== f.seq) {
@@ -1960,9 +2119,10 @@ export class ObjectWindowView {
     });
   }
 
-  /** Editability, except for objects hung in by reference (read only). */
+  /** Editability, except for objects hung in by reference (read only). A
+   *  code property the property mask edits takes the code route as well. */
   private editable(obj: FullObject, prop: string): ReturnType<typeof editability> {
-    return editability(obj, prop);
+    return editability(obj, prop) ?? (this.handlers.maskCode?.(obj.rid, prop) ? { route: 'code' } : null);
   }
 
   private startCode(obj: FullObject, prop: string, code: string): void {
@@ -2030,8 +2190,8 @@ export class ObjectWindowView {
    *  and save). The controller ignores it when nothing is pending. */
   /** A text field of a property editor (the ones that commit on change). */
   private typedEditor(t: EventTarget | null): HTMLInputElement | HTMLTextAreaElement | null {
-    const text = t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && (t.type === 'text' || t.type === 'number'));
-    return text && t.closest('.ow-ed') ? t : null;
+    const text = t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && (t.type === 'text' || t.type === 'number' || t.type === 'date'));
+    return text && t.closest('.ow-ed, .ow-fld') ? t : null;
   }
 
   requestSave(): void {
@@ -2039,6 +2199,19 @@ export class ObjectWindowView {
     this.typedEditor(document.activeElement)?.dispatchEvent(new Event('change', { bubbles: true }));
     this.closeEdits(true);
     this.handlers.save();
+  }
+
+  /** Revert a property. An open code editor on it is closed without taking
+   *  its text: it would keep showing the reverted text, and Done would stage
+   *  it again. */
+  private revertProp(rid: string, prop: string): void {
+    const edit = this.codeEdit;
+    if (edit && edit.rid === rid && edit.prop === prop) {
+      this.codeEdit = null;
+      window.clearTimeout(edit.timer);
+      edit.handle?.destroy();
+    }
+    this.handlers.revert(rid, prop);
   }
 
   private closeEdits(keep: boolean): void {
@@ -2086,7 +2259,7 @@ export class ObjectWindowView {
     const tail: Node[] = [];
     if (e?.kind === 'value') {
       tail.push(dia(`${f.label} unsaved`), attrs(el('span', 'ow-was', `was ${isFileLinkProp(prop) ? this.fileWords(e.base) : draftDisplay(e.base)}`), { title: e.base }),
-        button('ui-ibtn ui-ibtn-sm', `Revert ${f.label}`, () => this.handlers.revert(obj.rid, prop), icon('i-undo')));
+        button('ui-ibtn ui-ibtn-sm', `Revert ${f.label}`, () => this.revertProp(obj.rid, prop), icon('i-undo')));
     }
     if (e?.kind === 'reset') {
       return el('span', 'ow-cell', el('span', 'ow-none', 'Template value'), dia(`${f.label} reset unsaved`), el('span', 'ow-tag', 'reset to template'),
@@ -2384,6 +2557,233 @@ export class ObjectWindowView {
     return sec;
   }
 
+  // ── property mask ──────────────────────────────────────────────
+
+  /** An input set's or button group's members under the header: kind, name,
+   *  and the first line of each member's main code, which opens it in the
+   *  Extended Code editor. */
+  private members(obj: FullObject, node: StructureNode): HTMLElement | null {
+    const tree = this.tree;
+    if (!tree || !MEMBER_TYPES.has(obj.type) || !node.children.length) return null;
+    const kids = node.children.map(r => tree.nodes[r]).filter((n): n is StructureNode => !!n);
+    const rows = kids.slice(0, MEMBERS_MAX).map(n => {
+      const o = n.obj;
+      const info = typeInfo(o?.type ?? '');
+      const shown = this.rowName(n) || '(unnamed)';
+      const name = button('ow-mem-name', `Select ${shown}`, () => this.select(n.rid, false), dot(info.fam),
+        el('span', 'nm', shown), el('span', 'ty', typeLabel(o?.type ?? '')));
+      // The member's main code by the rule Browse and the hover cards use (unsaved text counts).
+      const main = o && !o.lite ? pickMainCodeProp(o.type, blocksFor(info, o), p => !!this.current(o, p).trim()) : undefined;
+      if (!o || !main) return el('div', 'ow-mem', name, el('span', 'ow-mem-none', o?.lite ? '' : 'No code'));
+      const code = this.current(o, main);
+      const first = code.split('\n').find(l => l.trim())?.trim() ?? '';
+      const label = EXPRESSIONS[main]?.label ?? propLabel(o, main, this.model?.labels, this.model?.summaries);
+      const peek = attrs(button('ow-mem-peek', `Open ${label} of ${shown} in the Extended Code editor`,
+        () => { this.closeEdits(true); this.handlers.openInEditor(n.rid, main, o.type); },
+        el('span', 'lbl', label), el('code', '', first), icon('i-popout', 'ic-sm')), { title: code.length > 2000 ? `${code.slice(0, 2000)}…` : code });
+      return el('div', 'ow-mem', name, peek);
+    });
+    const more = kids.length > MEMBERS_MAX ? el('div', 'ow-quiet ow-mem-more', `${kids.length - MEMBERS_MAX} more in the tree`) : '';
+    return el('section', 'ow-sec ow-members', el('div', 'ow-sec-h ui-band', el('span', 't', 'Contains'), el('span', 'n', String(kids.length))),
+      el('div', 'ow-mem-list', ...rows), more);
+  }
+
+  /** The value a mask row shows: the unsaved one first, else the stored one
+   *  (property-schema's canonical form). */
+  private maskValue(obj: FullObject, key: string, kind: PropertyKind): string {
+    const e = this.entry(obj.rid, key);
+    if (e?.kind === 'custom' || e?.kind === 'value') return e.value;
+    return storedValue(obj, key, kind);
+  }
+
+  /** A mask row's value in words. */
+  private maskText(obj: FullObject, row: MaskRow, cur: string): string {
+    if (row.model.secret) return '';
+    if (cur === ABSENT) return NOT_SET;
+    switch (row.kind) {
+      case 'enum': return row.optionLabels?.[cur] ?? cur;
+      case 'date': {
+        // A calendar date as a day; a time BMP keeps in the browser's zone.
+        const day = calendarDateOf(cur);
+        return day ? formatCalendarDate(day) : formatSystemTime(cur)?.text ?? cur;
+      }
+      case 'rich': return richTextPlain(cur) || NOT_SET;
+      case 'code': return cur.split('\n').find(l => l.trim())?.trim() ?? '';
+      default: {
+        const items = row.kind === 'listItem' ? this.model?.schemas?.[obj.type]?.schema?.listItems[row.key] : undefined;
+        return customValueText(cur, row.kind, { items, summaries: this.model?.summaries });
+      }
+    }
+  }
+
+  /** The property mask, and the keys of its rows. */
+  private mask(obj: FullObject, node: StructureNode, schema: TypePropertySchema): { el: HTMLElement; keys: Set<string> } {
+    const st = this.state()!;
+    const draft = this.model!.draft;
+    const mask = buildMask({
+      schema, obj,
+      current: (key, kind) => this.maskValue(obj, key, kind),
+      // A search landing shows its row even where the current values hide it.
+      marked: key => !!this.entry(obj.rid, key) || !!draft.propErrorFor(obj.rid, key)
+        || (this.model?.focus?.rid === obj.rid && this.model.focus.prop === key),
+    });
+    const overState = this.overrideOf(obj);
+    const isTemplate = obj.rid === this.templateRid();
+    const ui: MaskUi = { get query() { return st.propFilter; }, set query(v: string) { st.propFilter = v; }, folds: st.folds };
+    const h = this.handlers;
+    const host: MaskHost = {
+      control: row => this.maskControl(obj, row, node),
+      valueText: row => this.maskText(obj, row, this.maskValue(obj, row.key, row.kind)),
+      unsaved: row => !!this.entry(obj.rid, row.key),
+      refused: row => draft.propErrorFor(obj.rid, row.key),
+      overrides: row => !isTemplate && overrides(obj, row.key, overState, isReferenceKind(row.kind)),
+      actions: row => (!isTemplate && canReset(obj, row.key) && !this.entry(obj.rid, row.key) && overrides(obj, row.key, overState)
+        ? [button('ow-link', `Reset ${row.label} to the template value`, () => h.toggleReset(obj.rid, row.key, baseText(obj.props[row.key])), 'Reset')]
+        : []),
+      revert: row => h.revert(obj.rid, row.key),
+      rerender: () => this.renderDetail(),
+      labels: {
+        ...(schema.labelsAt ? { at: schema.labelsAt } : {}),
+        ...(schema.labelsError ? { error: schema.labelsError } : {}),
+        missing: mask.missingLabels,
+        ...(h.labels ? { refresh: () => { void h.labels?.('refresh'); }, remove: () => { void h.labels?.('remove'); } } : {}),
+      },
+    };
+    const sec = renderMask(mask, host, ui);
+    this.compareNote(sec, obj);
+    return { el: sec, keys: mask.covered };
+  }
+
+  /** A mask row as the row editors of the window take it. */
+  private sectionRow(obj: FullObject, row: MaskRow): SectionRow {
+    const rids = obj.references[row.key];
+    return {
+      key: row.key, label: row.label, ident: row.accessor, custom: row.custom, kind: row.kind, model: row.model, stored: row.stored,
+      has: row.stored !== ABSENT && row.stored !== '',
+      ...(rids ? { rids } : {}), ...(obj.props[row.key] ? { value: obj.props[row.key] } : {}),
+      ...(row.optionLabels ? { optionLabels: row.optionLabels } : {}),
+      ...(row.model.editability.ok ? {} : { reason: row.model.editability.text }),
+    };
+  }
+
+  /** The control of a mask row: its editor when it may be edited here, else
+   *  the value read-only. */
+  private maskControl(obj: FullObject, row: MaskRow, node: StructureNode): { node: HTMLElement; can: boolean } {
+    if (row.model.secret) return { node: el('span', 'ow-pr-none', 'Not shown'), can: false };
+    const e = this.entry(obj.rid, row.key);
+    if (e?.kind === 'reset') {
+      return { node: el('span', 'ow-cell', el('span', 'ow-none', 'Template value'), el('span', 'ow-tag', 'reset to template'),
+        button('ow-link', `Keep the override of ${row.label}`, () => this.handlers.toggleReset(obj.rid, row.key, e.base), icon('i-undo', 'ic-sm'), 'Undo reset')), can: true };
+    }
+    // Code this window cannot write (a token text …) reads as plain text
+    // with its lock; code it can show as code opens to its box.
+    const unwritten = !row.model.editability.ok && row.model.editability.reason === 'not-stored' && !this.editable(obj, row.key);
+    if (row.kind === 'code' && !unwritten) {
+      return { node: this.codeRow(obj, row, node), can: row.model.editability.ok };
+    }
+    if (row.special) {
+      // Colours and images: the window's own pickers where their route takes them.
+      const how = this.editable(obj, row.key);
+      const v = obj.props[row.key];
+      if (how?.route === 'props' && v) return { node: el('span', 'ow-cell', this.editor(obj, row.key, { prop: row.key, label: row.label, widget: 'text' }, v, how.def ?? findPropDef(row.key), how.multiline)), can: true };
+    }
+    const r = this.sectionRow(obj, row);
+    const cur = this.maskValue(obj, row.key, row.kind);
+    const text = this.maskText(obj, row, cur);
+    const items = row.kind === 'listItem' ? this.model?.schemas?.[obj.type]?.schema?.listItems[row.key] : undefined;
+    // A date with a time of day is shown, not edited as a calendar date. A
+    // row read-only anyway keeps its own reason (one lock, not two).
+    const timed = row.model.editability.ok && row.kind === 'date' && cur !== ABSENT && !calendarDateOf(cur);
+    const editable = row.model.editability.ok && !timed && !row.special && !!this.handlers.editCustom && !this.model?.saving && isEditKind(row.kind);
+    if (editable && isReferenceKind(row.kind)) {
+      const ref = this.referenceEditor(obj, r, e, true);
+      if (ref) return { node: ref.node, can: ref.can };
+    }
+    if (editable && !isReferenceKind(row.kind)) return { node: this.customEditor(obj, r, cur, text, items, true), can: true };
+    const value = this.readOnlyValue(r, cur, text);
+    const time = row.kind === 'date' ? formatSystemTime(cur) : null;
+    if (time) value.title = time.utc;
+    return { node: timed ? el('span', 'ow-cell', value, attrs(el('span', 'ow-mr-lock', shortReason(BUILTIN_REASON.dateTime)), { title: BUILTIN_REASON.dateTime })) : value, can: false };
+  }
+
+  /** A code row: its first line in a box that opens the code here (the
+   *  Behaviour block's view and editor), and the Extended Code editor. */
+  private codeRow(obj: FullObject, row: MaskRow, node: StructureNode): HTMLElement {
+    const st = this.state()!;
+    const key = `mask:${obj.rid}:${row.key}`;
+    const editing = this.codeEdit?.rid === obj.rid && this.codeEdit.prop === row.key;
+    // A search landing on this property opens its code box (block() then
+    // draws and marks the line).
+    const landing = this.model?.focus;
+    if (landing && landing.rid === obj.rid && landing.prop === row.key && landing.seq !== this.focusShown) st.expanded.add(key);
+    if (editing || st.expanded.has(key)) {
+      const close = button('ow-link ow-code-close', `Close ${row.label}`, () => { st.expanded.delete(key); this.finishCode(); this.renderDetail(); }, icon('i-collapse', 'ic-sm'), 'Close');
+      return el('div', 'ow-code-open', this.block(obj, row.key, this.siblingKeys(node), node), close);
+    }
+    const code = this.maskValue(obj, row.key, 'code');
+    const has = code !== ABSENT && code.trim() !== '';
+    const first = has ? code.split('\n').find(l => l.trim())?.trim() ?? '' : '';
+    const lines = has ? code.split('\n').length : 0;
+    const peek = attrs(button(`ow-pbox ow-code-peek${has ? '' : ' unset'}`, undefined, () => { st.expanded.add(key); this.renderDetail(); },
+      el('code', 'pt', has ? first : NOT_SET), lines > 1 ? el('span', 'hlp', `${lines} lines`) : '', attrs(icon('i-expand', 'ic-sm tg'), { 'aria-hidden': 'true' })), {
+      'data-fk': `${obj.rid}:${row.key}`, 'aria-label': `${row.label}: ${has ? first : 'not set'}. Press Enter to show`,
+    });
+    const out = button('ui-ibtn ui-ibtn-sm', 'Open in the Extended Code editor', () => { this.closeEdits(true); this.handlers.openInEditor(obj.rid, row.key, obj.type); }, icon('i-popout'));
+    return el('div', 'ow-code-row', peek, out);
+  }
+
+  /** A calendar date in the row: the browser's date field, Apply on Enter or
+   *  leaving, Esc cancels; Clear where the property may be empty. */
+  private dateEditor(r: SectionRow, edit: PropEdit, fk: string, commit: (v: string) => boolean, cancel: () => void): HTMLElement {
+    const input = attrs(el('input', 'ui-input ow-ped-in ow-date-in') as HTMLInputElement, { type: 'date', 'aria-label': r.label, 'data-fk': fk, 'data-ed': fk });
+    input.value = edit.text === ABSENT ? '' : edit.text;
+    let done = false;
+    const finish = (value: string) => {
+      if (done) return;
+      done = true;
+      if (value === edit.start || (value === ABSENT && edit.start === ABSENT)) cancel();
+      else commit(value);
+    };
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(input.value || ABSENT); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done = true; cancel(); }
+    });
+    input.addEventListener('blur', ev => {
+      const next = ev.relatedTarget as Node | null;
+      if (next && wrap.contains(next)) return;
+      if (input.isConnected) finish(input.value || ABSENT);
+    });
+    // Clear only while there is a date to clear.
+    const clear = r.model?.allowBlank ? button('ow-link', `Clear ${r.label}`, () => finish(ABSENT), 'Clear') : null;
+    if (clear) {
+      clear.hidden = !input.value;
+      input.addEventListener('input', () => { clear.hidden = !input.value; });
+    }
+    const err = edit.error ? el('div', 'ow-perr', icon('i-warn', 'ic-sm'), el('span', '', edit.error)) : '';
+    const wrap = el('div', 'ow-ped ow-date-ed', el('div', 'ow-date-line', input, clear ?? ''), err);
+    return wrap;
+  }
+
+  /** Formatted text: the value's text in a box; the rich text editor opens
+   *  under the row. */
+  private richRow(obj: FullObject, r: SectionRow, cur: string, text: string, editing: PropEdit | null): HTMLElement {
+    const fk = `${obj.rid}:${r.key}`;
+    const box = this.valueBox(r, cur, text, fk, 'i-expand', () => this.startPropEdit(obj, r, cur));
+    if (!editing) return el('div', 'ow-pop-anchor', box);
+    const ed = richEditor({
+      label: r.label, html: editing.start === ABSENT ? '' : editing.start, fk,
+      apply: html => {
+        const refused = this.handlers.editCustom?.(obj.rid, r.key, html);
+        if (typeof refused === 'string' && refused) return refused;
+        this.propEdit = null;
+        this.renderDetail();
+        return undefined;
+      },
+      cancel: () => { this.propEdit = null; this.renderDetail(); },
+    });
+    return el('div', 'ow-pop-anchor', box, attrs(el('div', 'ow-pop ow-rich-pop', ed), { role: 'dialog', 'aria-label': `Edit ${r.label}` }));
+  }
+
   /** Data objects: the property sections (prop-sections.ts) with the filter
    *  above them. Custom properties of the supported kinds edit in the row;
    *  everything else reads with a one-line reason. Relations sit between
@@ -2525,7 +2925,7 @@ export class ObjectWindowView {
     if (r.reason && !sectionSays) value.append(attrs(el('div', 'ow-preason ow-lock', icon('i-lock', 'ic-sm'), el('span', 'ow-sr', r.reason)), { title: r.reason }));
     const refused = this.model?.draft.propErrorFor(obj.rid, r.key);
     if (refused) value.append(el('div', 'ow-perr', icon('i-warn', 'ic-sm'), el('span', '', `Not saved: ${refused}`)));
-    const act = el('div', 'ow-pr-a', e ? button('ui-ibtn', `Revert ${r.label}`, () => this.handlers.revert(obj.rid, r.key), icon('i-undo')) : '');
+    const act = el('div', 'ow-pr-a', e ? button('ui-ibtn', `Revert ${r.label}`, () => this.revertProp(obj.rid, r.key), icon('i-undo')) : '');
     return attrs(el('div', `ow-pr2${e ? ' chg' : ''}${canEdit ? ' can' : ''}`, name, value, act), {
       'data-hay': sectionRowHay(r, text), 'data-key': r.key,
     });
@@ -2551,19 +2951,80 @@ export class ObjectWindowView {
    * at once; a refusal keeps the editor open and says why. Too many allowed
    * objects: the row is read-only with the reason.
    */
-  private referenceEditor(obj: FullObject, r: SectionRow, e: DraftEntry | undefined): { node: HTMLElement; can: boolean } | null {
+  private referenceEditor(obj: FullObject, r: SectionRow, e: DraftEntry | undefined, live = false): { node: HTMLElement; can: boolean } | null {
     const h = this.handlers;
     if (!h.referenceRow || !h.editReferences || !h.loadAllowed) return null;
     const row = h.referenceRow(obj.rid, r.key);
     if (!row) return null;
     const fk = `${obj.rid}:${r.key}`;
     const edit = this.propEdit?.rid === obj.rid && this.propEdit.prop === r.key ? this.propEdit : null;
-    if (row.allowed?.phase === 'done' && row.allowed.tooMany) {
+    // Read, but nothing can be chosen: too many, or none while the row holds
+    // an object (the read does not reach its type). Read-only with the reason.
+    if (row.allowed?.phase === 'done' && (row.allowed.tooMany || allowedMissesStored(row.allowed, row.stored))) {
       if (edit) this.propEdit = null;
       const why = row.editability.ok ? REASON_TEXT['list-too-long'] : row.editability.text;
-      return { node: el('div', 'ow-ref-ed', this.refValue(row, true), el('div', 'ow-preason', icon('i-lock', 'ic-sm'), el('span', '', why))), can: false };
+      // The value as it is, the reason on the lock's hover (the row keeps its height).
+      return { node: el('div', 'ow-ref-ed ro', this.refValue(row, true), attrs(el('span', 'ow-mr-lock', shortReason(why)), { title: why })), can: false };
     }
-    return { node: edit ? this.refOpen(obj, r, row, edit, fk) : this.refClosed(obj, r, row, fk, !!e), can: true };
+    return { node: edit ? this.refOpen(obj, r, row, edit, fk) : live ? this.refField(obj, r, row, fk) : this.refClosed(obj, r, row, fk, !!e), can: true };
+  }
+
+  /** A reference as a field in place (the property mask): its objects as
+   *  chips, each with × where the value may lose it, and "+ Add" on a list.
+   *  A click on the field (not on a chip's buttons) opens the choice under
+   *  it; a single reference changes that way. A long list wraps inside the
+   *  field. */
+  private refField(obj: FullObject, r: SectionRow, row: ReferenceRowState, fk: string): HTMLElement {
+    const list = row.kind === 'referenceList';
+    const open = () => this.startRefEdit(obj, r);
+    const chosen = row.selected.map(n => n.rid);
+    const had = new Set(referenceRids(row.stored));
+    const outside = new Set(row.outside);
+    const removable = list || row.mayBeEmpty;
+    // × before the allowed objects are read: they are read first (the
+    // change is checked against them), then the object goes.
+    const pending = this.pendingRefRemove;
+    if (pending && pending.rid === obj.rid && pending.prop === r.key && row.allowed && row.allowed.phase !== 'loading') {
+      this.pendingRefRemove = null;
+      if (row.allowed.phase === 'done') queueMicrotask(() => remove(pending.target));
+      else queueMicrotask(() => this.startRefEdit(obj, r));
+    }
+    const remove = (rid: string) => {
+      if (row.allowed?.phase !== 'done') {
+        this.pendingRefRemove = { rid: obj.rid, prop: r.key, target: rid };
+        this.handlers.loadAllowed?.(obj.rid, r.key);
+        return;
+      }
+      const refused = this.handlers.editReferences?.(obj.rid, r.key, chosen.filter(x => x !== rid));
+      if (refused) { this.propEdit = { rid: obj.rid, prop: r.key, text: '', start: '', error: `Not saved: ${refused}` }; this.handlers.loadAllowed?.(obj.rid, r.key); }
+      this.renderDetail();
+    };
+    // A chip's name opens its object (no arrow taking room in the chip); × removes it.
+    const chips = row.selected.map(n => {
+      const chip = this.refChip(n, {
+        mark: outside.has(n.rid) ? 'out' : list && !had.has(n.rid) ? 'add' : undefined,
+        ...(removable ? { remove: () => remove(n.rid) } : {}),
+      });
+      const nm = chip.querySelector<HTMLElement>('.ow-ref-nm');
+      const rs = this.resolve(n.rid);
+      if (nm) {
+        nm.classList.add('ow-ref-go-obj');
+        nm.title = rs.inTree ? 'Select this object' : 'Open this object as root';
+        nm.addEventListener('click', ev => { ev.stopPropagation(); if (rs.inTree) this.select(n.rid, false); else this.handlers.navigate(n.rid); });
+      }
+      return chip;
+    });
+    const removed = list ? [...had].filter(rid => !chosen.includes(rid)).map(rid => this.refChip(refName(rid, this.refItems(row), this.model?.summaries), { mark: 'del' })) : [];
+    const empty = !chips.length;
+    const go = attrs(button(`ow-ref-go${list ? ' add' : ''}`, list ? `Add to ${r.label}` : `Choose ${r.label}`, open,
+      ...(list ? [icon('i-plus', 'ic-sm'), 'Add'] : [icon('i-chev', 'ic-sm')])), { 'data-fk': fk, 'aria-haspopup': 'listbox' });
+    const field = el('div', `ow-fld ow-ref-fld${list ? '' : ' one'}${empty ? ' empty' : ''}`,
+      ...chips, ...removed, empty ? el('span', 'ow-fld-ph', NOT_SET) : '', go);
+    field.addEventListener('click', ev => {
+      if ((ev.target as Element | null)?.closest('.ow-ref-go-obj, .ow-ref-x, .ow-ref-go')) return;
+      open();
+    });
+    return el('div', 'ow-ref-ed', field);
   }
 
   /** The named objects a reference row's allowed objects hold (loading
@@ -2605,7 +3066,9 @@ export class ObjectWindowView {
       el('span', named ? 'ow-ref-nm' : 'ow-ref-nm ow-pending', shown),
       id ? el('code', '', id) : '',
       mark === 'add' ? el('span', 'ow-sr', ', added') : mark === 'del' ? el('span', 'ow-sr', ', removed') : mark === 'out' ? el('span', 'ow-sr', ', no longer allowed') : '');
-    attrs(chip, { 'data-rid': n.rid, ...(mark === 'out' ? { title: 'No longer one of the allowed objects' } : {}) });
+    // The ID may be cut on a narrow chip: name and ID are on its hover.
+    const full = id ? `${shown}\n${id}` : shown;
+    attrs(chip, { 'data-rid': n.rid, title: mark === 'out' ? `${full}\nNo longer one of the allowed objects` : full });
     if (opts.open) {
       chip.append(button('ow-ref-open', rs.inTree ? `Select ${shown}` : `Open ${shown} as root`,
         () => (rs.inTree ? this.select(n.rid, false) : this.handlers.navigate(n.rid)), icon('i-out')));
@@ -2702,7 +3165,15 @@ export class ObjectWindowView {
       ? button('ui-ibtn ui-ibtn-sm ow-ref-clear', 'Clear all', () => stage([], false), icon('i-x'))
       : null;
     clear?.addEventListener('mousedown', ev => ev.preventDefault());
-    const field = el('div', 'ui-search ow-ref-field', ...chips, q, clear ?? '');
+    // One object: the search takes the chip's place (the current object is
+    // ticked in the list), so opening keeps the field's height.
+    const single = !list && r.kind !== 'referenceList';
+    if (single && row.selected[0]) {
+      const n = row.selected[0];
+      const rs = this.resolve(n.rid);
+      q.placeholder = (n.known ? n.name || n.id : rs.known ? rs.name || rs.businessId : '') || q.placeholder;
+    }
+    const field = el('div', 'ui-search ow-ref-field', ...(single ? [] : chips), q, clear ?? '');
     field.addEventListener('mousedown', ev => {
       if (ev.target !== field) return;
       ev.preventDefault();
@@ -2746,7 +3217,8 @@ export class ObjectWindowView {
     } else if (a.phase === 'error') {
       const again = button('ow-link', undefined, () => this.handlers.loadAllowed?.(obj.rid, r.key, { refresh: true }), 'Try again');
       again.addEventListener('mousedown', ev => ev.preventDefault());
-      body.push(el('div', 'ow-ref-line ow-ref-fail', icon('i-warn', 'ic-sm'), el('span', '', a.error), again));
+      // One plain line; the server's text only on hover.
+      body.push(attrs(el('div', 'ow-ref-line ow-ref-fail', icon('i-warn', 'ic-sm'), el('span', '', CHOICES_UNREAD), again), { title: a.error }));
     } else {
       draw();
       body.push(listEl, noMatch);
@@ -2790,7 +3262,7 @@ export class ObjectWindowView {
   }
 
   private readOnlyValue(r: SectionRow, cur: string, text: string): HTMLElement {
-    if (cur === ABSENT || (cur === '' && isTextKind(r.kind))) return el('span', 'ow-pr-none', NOT_SET);
+    if (cur === ABSENT || (cur === '' && (isTextKind(r.kind) || r.kind === 'code'))) return el('span', 'ow-pr-none', NOT_SET);
     if (r.kind === 'boolean') {
       const on = cur === 'true';
       return el('span', 'ow-bool', attrs(el('span', 'ui-sw'), { role: 'switch', 'aria-checked': String(on), 'aria-readonly': 'true', 'aria-label': r.label }), el('span', 'ow-bool-t', on ? 'On' : 'Off'));
@@ -2799,12 +3271,14 @@ export class ObjectWindowView {
       return el('span', 'ow-refs', ...r.rids.map(rid => this.refButton(rid)));
     }
     if (r.value?.kind === 'unknown' && !r.value.text && r.value.cls) return el('span', 'ow-pr-none ow-mono', r.value.cls);
-    if (r.value?.kind === 'enum') return el('span', 'ow-pr-txt', enumText(r.value));
+    if (r.value?.kind === 'enum') return el('span', 'ow-pr-txt', r.optionLabels?.[cur] ?? enumText(r.value));
     // Stored HTML (a description) reads as its text.
     const plain = /^\s*<[a-z]/i.test(text) ? text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : text;
     // A long text wraps and is cut after three lines; a click shows all of it.
     const shown = plain.length > LONG_TEXT_MAX ? `${plain.slice(0, LONG_TEXT_MAX)}…` : plain;
-    const txt = el('span', `ow-pr-txt ow-sel${r.kind === 'number' || r.kind === 'code' ? ' ow-mono' : ''}`, shown);
+    // Code shown as a value (Information, a text the window cannot write)
+    // reads as plain text, not as code.
+    const txt = el('span', `ow-pr-txt ow-sel${r.kind === 'number' ? ' ow-mono' : ''}`, shown);
     if (plain.length > 120 || plain.includes('\n')) {
       txt.classList.add('ow-clamp');
       txt.title = 'Click to show all of it';
@@ -2818,8 +3292,14 @@ export class ObjectWindowView {
   /** The editor of an editable custom property. At rest the value reads as
    *  text in a box that outlines on hover and focus; Enter or a click opens
    *  the editor; Enter or leaving commits to the draft, Esc cancels. */
-  private customEditor(obj: FullObject, r: SectionRow, cur: string, text: string, items?: Array<{ rid: string; name: string }>): HTMLElement {
+  private customEditor(obj: FullObject, r: SectionRow, cur: string, text: string, items?: Array<{ rid: string; name: string }>, live = false): HTMLElement {
     const fk = `${obj.rid}:${r.key}`;
+    // The property mask: the value is already a field (no click to open one).
+    if (live) {
+      if (r.kind === 'text' || r.kind === 'number' || r.kind === 'multiline') return this.liveText(obj, r, cur, fk);
+      if (r.kind === 'date') return this.liveDate(obj, r, cur, fk);
+      if (r.kind === 'rich') return this.liveRich(obj, r, cur, fk);
+    }
     const editing = this.propEdit?.rid === obj.rid && this.propEdit.prop === r.key ? this.propEdit : null;
     /** Stage `value`; false when the controller refused it: the editor then
      *  stays open with the value and the reason (nothing is dropped). */
@@ -2851,20 +3331,223 @@ export class ObjectWindowView {
         return el('div', 'ow-pop-anchor',
           this.valueBox(r, cur, text, fk, 'i-expand', () => this.startPropEdit(obj, r, cur)),
           editing ? this.textPopover(r, editing, fk, commit, cancel) : '');
+      case 'date':
+        if (editing) return this.dateEditor(r, editing, fk, commit, cancel);
+        return this.valueBox(r, cur, text, fk, 'i-pencil', () => this.startPropEdit(obj, r, cur));
+      case 'rich':
+        return this.richRow(obj, r, cur, text, editing);
       case 'choice':
+      case 'enum':
       case 'listItem': {
         // "Not set" comes first where the field may be blank (allowBlank).
         const opts = r.kind === 'listItem'
           ? [...(r.model?.allowBlank ? [{ value: ABSENT, name: NOT_SET }] : []), ...(items ?? []).map(i => ({ value: i.rid, name: i.name || i.rid }))]
-          : (r.model?.options ?? []).map(o => ({ value: o, name: o }));
-        if (opts.length && opts.length <= 4 && editing) return this.segmented(r, opts, cur, editing, fk, commit, cancel);
+          : (r.model?.options ?? []).map(o => ({ value: o, name: r.optionLabels?.[o] ?? o }));
+        // A few short values of a built-in choice: segmented buttons, one
+        // click. More, or longer ones: the dropdown (a ragged grid of
+        // segments reads worse than a list).
+        if (r.kind === 'enum' && fitsSegments(opts)) return this.segments(r, opts, cur, fk, v => { if (v !== cur) commit(v); });
         return el('div', 'ow-pop-anchor',
           this.valueBox(r, cur, text, fk, 'i-chev', () => this.startPropEdit(obj, r, cur)),
-          editing && opts.length > 4 ? this.choiceMenu(r, opts, cur, fk, commit, cancel) : '');
+          editing && opts.length ? this.choiceMenu(r, opts, cur, fk, commit, cancel) : '');
       }
       default:
         return this.readOnlyValue(r, cur, text);
     }
+  }
+
+  // ── fields in place (the property mask) ───────────────────────
+
+  /** The edit in progress on a field in place, if it is this one. */
+  private liveEdit(rid: string, prop: string): PropEdit | null {
+    return this.propEdit?.rid === rid && this.propEdit.prop === prop ? this.propEdit : null;
+  }
+
+  /** A field in place takes the edit. An editor drawn open for another
+   *  row (a choice, a reference, formatted text) closes: drawn again once
+   *  the focus has settled, which the redraw keeps on this field. */
+  private takeLive(rid: string, prop: string, text: string, start: string): void {
+    if (this.liveEdit(rid, prop)) return;
+    const prev = this.propEdit;
+    this.propEdit = { rid, prop, text, start, live: true };
+    if (prev && !prev.live) queueMicrotask(() => this.renderDetail());
+  }
+
+  /** Stage `value` from a field in place. Refused: the field keeps the
+   *  value and says why. The edit is cleared only if it is still this
+   *  field's (focus may already be on the next one). */
+  private stageLive(obj: FullObject, r: SectionRow, cur: string, value: string): boolean {
+    const refused = this.handlers.editCustom?.(obj.rid, r.key, value);
+    if (typeof refused === 'string' && refused) {
+      this.propEdit = { rid: obj.rid, prop: r.key, text: value, start: cur, error: `Not saved: ${refused}`, live: true };
+      this.renderDetail();
+      return false;
+    }
+    if (this.liveEdit(obj.rid, r.key)) this.propEdit = null;
+    this.renderDetail();
+    return true;
+  }
+
+  /** Text, a number or long text as a field in place. Focus changes
+   *  nothing on screen. Enter (Ctrl+Enter in long text) or leaving stages a
+   *  changed value; Esc puts the value back. A value equal to the start,
+   *  once normalised, is never staged: tabbing through fields stages
+   *  nothing. The typed text survives a redraw (it is kept in the edit). */
+  private liveText(obj: FullObject, r: SectionRow, cur: string, fk: string): HTMLElement {
+    const multi = r.kind === 'multiline';
+    const number = r.kind === 'number';
+    const startText = cur === ABSENT ? '' : cur;
+    const input = attrs(el(multi ? 'textarea' : 'input', `ow-fld-in${number ? ' num' : ''}`) as HTMLInputElement | HTMLTextAreaElement, {
+      'aria-label': r.label, autocomplete: 'off', spellcheck: multi ? 'true' : 'false', 'data-fk': fk, 'data-ed': fk,
+      placeholder: number ? 'Not set' : 'Type a value',
+      ...(multi ? { rows: '1' } : { type: 'text' }), ...(number ? { inputmode: 'decimal' } : {}),
+    });
+    const edit = this.liveEdit(obj.rid, r.key);
+    input.value = edit ? edit.text : startText;
+    const err = el('div', 'ow-perr', icon('i-warn', 'ic-sm'), el('span', '', edit?.error ?? ''));
+    if (edit?.error) { input.setAttribute('aria-invalid', 'true'); err.id = `err-${fk.replace(/\W/g, '-')}`; input.setAttribute('aria-describedby', err.id); }
+    const changed = (v: string): { value: string } | { error: string } | null => {
+      if (v === startText) return null;
+      if (!number) return { value: v };
+      if (!v.trim() && cur === ABSENT) return null;
+      const n = parseNumberInput(v, !!r.model?.integer);
+      if ('error' in n) return n;
+      return n.value === cur || n.value === startText ? null : n;
+    };
+    const finish = (fromLeave: boolean) => {
+      const e = this.liveEdit(obj.rid, r.key);
+      const v = changed(input.value);
+      if (!v) { if (e) this.propEdit = null; return; }
+      if ('error' in v) {
+        // Leaving with something that is no number: the value goes back.
+        if (fromLeave) { if (e) this.propEdit = null; this.renderDetail(); return; }
+        this.propEdit = { rid: obj.rid, prop: r.key, text: input.value, start: cur, error: v.error, live: true };
+        this.renderDetail();
+        return;
+      }
+      this.stageLive(obj, r, cur, v.value);
+    };
+    input.addEventListener('focus', () => this.takeLive(obj.rid, r.key, input.value, cur));
+    input.addEventListener('input', () => {
+      const e = this.liveEdit(obj.rid, r.key);
+      if (e) e.text = input.value;
+      else this.takeLive(obj.rid, r.key, input.value, cur);
+    });
+    input.addEventListener('keydown', ev => {
+      const e = ev as KeyboardEvent;
+      // One line: Enter applies. Several lines: Enter is a new line, Ctrl+Enter applies.
+      const apply = multi ? (e.ctrlKey || e.metaKey) && e.key === 'Enter' : e.key === 'Enter';
+      const k = e;
+      if (apply) { k.preventDefault(); finish(false); }
+      else if (k.key === 'Escape') {
+        if (input.value === startText && !this.liveEdit(obj.rid, r.key)?.error) return;
+        k.preventDefault();
+        k.stopPropagation();
+        input.value = startText;
+        if (this.liveEdit(obj.rid, r.key)?.error) { this.propEdit = null; this.renderDetail(); return; }
+        if (this.liveEdit(obj.rid, r.key)) this.propEdit = { rid: obj.rid, prop: r.key, text: startText, start: cur, live: true };
+      }
+    });
+    // Leaving stages after the focus has moved, so the redraw hands the
+    // focus to the next field (the window's focus restore) instead of losing it.
+    input.addEventListener('blur', () => { if (input.isConnected) queueMicrotask(() => finish(true)); });
+    // Save pressed while typing: the window asks for the text as it is.
+    input.addEventListener('change', ev => { if (!ev.isTrusted) finish(false); });
+    input.title = multi ? 'Ctrl+Enter or leaving applies · Esc puts the value back' : 'Enter or leaving applies · Esc puts the value back';
+    return el('div', `ow-fld${multi ? ' area' : ''}${edit?.error ? ' bad' : ''}`, input, edit?.error ? err : '');
+  }
+
+  /** A calendar date as a field in place: the browser's date field; leaving
+   *  or Enter stages a changed day, Clear (only while there is a day) empties it. */
+  private liveDate(obj: FullObject, r: SectionRow, cur: string, fk: string): HTMLElement {
+    const startText = cur === ABSENT ? '' : cur;
+    const input = attrs(el('input', 'ow-fld-in ow-date-in') as HTMLInputElement, { type: 'date', 'aria-label': r.label, 'data-fk': fk, 'data-ed': fk });
+    input.value = this.liveEdit(obj.rid, r.key)?.text ?? startText;
+    // An empty date reads as quiet as an empty field (the browser draws "dd/mm/yyyy").
+    const quiet = () => input.classList.toggle('empty', !input.value);
+    quiet();
+    input.addEventListener('input', quiet);
+    const finish = () => {
+      if (this.liveEdit(obj.rid, r.key)) this.propEdit = null;
+      if (input.value === startText) return;
+      this.stageLive(obj, r, cur, input.value || ABSENT);
+    };
+    input.addEventListener('input', () => {
+      clear.hidden = !input.value;
+      const e = this.liveEdit(obj.rid, r.key);
+      if (e) e.text = input.value; else this.takeLive(obj.rid, r.key, input.value, cur);
+    });
+    input.addEventListener('focus', () => { if (!this.liveEdit(obj.rid, r.key)) this.takeLive(obj.rid, r.key, input.value, cur); });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(); }
+      else if (e.key === 'Escape' && input.value !== startText) { e.preventDefault(); e.stopPropagation(); input.value = startText; quiet(); clear.hidden = !input.value; if (this.liveEdit(obj.rid, r.key)) this.propEdit = null; }
+    });
+    input.addEventListener('blur', ev => {
+      if ((ev.relatedTarget as Node | null) === clear || !input.isConnected) return;
+      queueMicrotask(finish);
+    });
+    input.addEventListener('change', ev => { if (!ev.isTrusted) finish(); });
+    const clear = button('ow-link ow-date-clear', `Clear ${r.label}`, () => { input.value = ''; finish(); }, 'Clear');
+    clear.hidden = !r.model?.allowBlank || !input.value;
+    if (!r.model?.allowBlank) clear.remove();
+    // Empty and not focused: "Not set" like every empty field, in place of
+    // the browser's day/month/year pattern; the calendar button stays.
+    return el('div', 'ow-fld ow-date-fld', input, attrs(el('span', 'ow-date-ph', NOT_SET), { 'aria-hidden': 'true' }), r.model?.allowBlank ? clear : '');
+  }
+
+  /** Formatted text as a field in place: the formatted text at rest (three
+   *  lines); focus turns it into the rich text editor with its toolbar, in
+   *  place at full width. Leaving applies a changed text, Esc cancels; an
+   *  untouched or equal text (once sanitised, "" and "<br>" alike) is never
+   *  staged. */
+  private liveRich(obj: FullObject, r: SectionRow, cur: string, fk: string): HTMLElement {
+    const editing = this.liveEdit(obj.rid, r.key);
+    if (editing) {
+      return el('div', 'ow-fld rich open', richEditor({
+        label: r.label, html: editing.start === ABSENT ? '' : editing.start, fk, inline: true,
+        apply: html => {
+          const refused = this.handlers.editCustom?.(obj.rid, r.key, html);
+          if (typeof refused === 'string' && refused) return refused;
+          if (this.liveEdit(obj.rid, r.key)) this.propEdit = null;
+          this.renderDetail();
+          return undefined;
+        },
+        cancel: () => { if (this.liveEdit(obj.rid, r.key)) { this.propEdit = null; this.renderDetail(); } },
+      }));
+    }
+    const html = cur === ABSENT ? '' : sanitizeRichText(cur);
+    const empty = !emptyIfBlank(html);
+    const view = attrs(el('div', `ow-fld rich${empty ? ' empty' : ''}`), {
+      role: 'button', tabindex: '0', 'data-fk': fk, 'aria-label': `${r.label}: ${empty ? 'not set' : 'formatted text'}. Press Enter to edit`,
+    });
+    if (empty) view.textContent = 'Type a text';
+    else view.append(attrs(el('div', 'ow-rich-view'), { 'aria-hidden': 'true' }));
+    if (!empty) (view.firstChild as HTMLElement).innerHTML = html;
+    const open = () => {
+      if (this.liveEdit(obj.rid, r.key)) return;
+      this.closeEdits(true);
+      this.propEdit = { rid: obj.rid, prop: r.key, text: '', start: cur };
+      this.renderDetail();
+      const area = this.detail.querySelector<HTMLElement>(`[data-ed="${CSS.escape(fk)}"]`);
+      area?.focus({ preventScroll: true });
+      // The caret at the end of the text.
+      if (area) { const sel = area.ownerDocument.getSelection(); sel?.selectAllChildren(area); sel?.collapseToEnd(); }
+    };
+    view.addEventListener('click', ev => { if (!(ev.target as Element | null)?.closest('a')) open(); });
+    view.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(); } });
+    return view;
+  }
+
+  /** Segmented buttons that stage on click (no open state). */
+  private segments(r: SectionRow, opts: Array<{ value: string; name: string }>, cur: string, fk: string, pick: (v: string) => void): HTMLElement {
+    const group = attrs(el('div', 'ow-seg2'), { role: 'radiogroup', 'aria-label': r.label });
+    for (const o of opts) {
+      const on = o.value === cur;
+      const b = attrs(button('', undefined, () => pick(o.value), o.name), { role: 'radio', 'aria-checked': String(on), 'data-v': o.value });
+      if (on || (cur === ABSENT && o === opts[0])) b.dataset.fk = fk;
+      group.append(b);
+    }
+    return group;
   }
 
   private startPropEdit(obj: FullObject, r: SectionRow, cur: string): void {
@@ -2929,7 +3612,9 @@ export class ObjectWindowView {
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done = true; cancel(); }
     });
     input.addEventListener('blur', () => { if (input.isConnected) tryCommit(true); });
-    return el('div', 'ow-ped', input, err, el('div', 'ow-phint', el('span', '', el('kbd', '', 'Enter'), ' apply'), el('span', '', el('kbd', '', 'Esc'), ' cancel')));
+    // Edited in place, at the value's size: the keys on hover, not on a line of their own.
+    input.title = 'Enter applies · Esc cancels';
+    return el('div', 'ow-ped', input, err);
   }
 
   /** Plain multi-line text: a small editor anchored under the row. Ctrl+Enter
@@ -2968,48 +3653,9 @@ export class ObjectWindowView {
     return pop;
   }
 
-  /** Up to four options: a segmented control in the row. Arrow keys move, Enter or leaving closes it, Esc restores the value it had. */
-  private segmented(r: SectionRow, opts: Array<{ value: string; name: string }>, cur: string, edit: PropEdit, fk: string, commit: (v: string) => void, cancel: () => void): HTMLElement {
-    const group = attrs(el('div', 'ow-seg2'), { role: 'radiogroup', 'aria-label': r.label });
-    let picked = cur;
-    const btns = opts.map(o => {
-      const b = attrs(button('', undefined, () => { picked = o.value; finish(); }, o.name), {
-        role: 'radio', 'aria-checked': String(o.value === cur), tabindex: o.value === cur || (cur === ABSENT && o === opts[0]) ? '0' : '-1', 'data-v': o.value,
-      });
-      if (o.value === cur || (cur === ABSENT && o === opts[0])) attrs(b, { 'data-ed': fk, 'data-fk': fk });
-      return b;
-    });
-    group.append(...btns);
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      // "Not set" (ABSENT) is an option only where the field may be blank.
-      if (picked === edit.start) cancel(); else commit(picked);
-    };
-    const move = (d: number) => {
-      const i = btns.indexOf(document.activeElement as HTMLButtonElement);
-      const next = btns[(Math.max(0, i) + d + btns.length) % btns.length];
-      picked = next.dataset.v ?? picked;
-      for (const b of btns) { b.setAttribute('aria-checked', String(b === next)); b.tabIndex = b === next ? 0 : -1; }
-      next.focus();
-    };
-    group.addEventListener('keydown', e => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); move(1); }
-      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
-      else if (e.key === 'Enter') { e.preventDefault(); finish(); }
-      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done = true; cancel(); }
-    });
-    group.addEventListener('focusout', e => {
-      const next = e.relatedTarget as Node | null;
-      if (!group.isConnected || (next && group.contains(next))) return;
-      queueMicrotask(() => { if (group.isConnected && !group.contains(document.activeElement)) finish(); });
-    });
-    return group;
-  }
-
-  /** More than four options: a small menu under the value with a search
-   *  field, arrow keys, Enter to choose, Esc to close. */
+  /** The dropdown of a choice: a list under the value (above it where
+   *  the pane has no room below, fitPops), a search field from
+   *  CHOICE_SEARCH_MIN options; arrow keys, Enter to choose, Esc to close. */
   private choiceMenu(r: SectionRow, opts: Array<{ value: string; name: string }>, cur: string, fk: string, commit: (v: string) => void, cancel: () => void): HTMLElement {
     const q = attrs(el('input', 'ow-menu-q') as HTMLInputElement, { type: 'text', placeholder: `Search ${opts.length} options`, 'aria-label': `Search ${r.label}`, autocomplete: 'off', spellcheck: 'false', 'data-ed': fk, 'data-fk': `${fk}:ed` });
     const list = attrs(el('div', 'ow-menu-list'), { role: 'listbox', 'aria-label': r.label });
@@ -3043,7 +3689,10 @@ export class ObjectWindowView {
     });
     q.addEventListener('blur', () => { if (q.isConnected && !done) { done = true; cancel(); } });
     draw();
-    return attrs(el('div', 'ow-pop ow-menu-pop', el('div', 'ow-pop-h', el('div', 'ui-search', icon('i-search', 'ic-sm'), q)), list, empty,
+    // A short list needs no search: the field stays (it holds the keys and
+    // the focus), out of sight.
+    const searched = opts.length >= CHOICE_SEARCH_MIN;
+    return attrs(el('div', 'ow-pop ow-menu-pop', el('div', `ow-pop-h${searched ? '' : ' ow-sr'}`, el('div', 'ui-search', icon('i-search', 'ic-sm'), q)), list, empty,
       el('div', 'ow-phint', el('span', '', el('kbd', '', '↑'), el('kbd', '', '↓'), ' move'), el('span', '', el('kbd', '', 'Enter'), ' choose'), el('span', '', el('kbd', '', 'Esc'), ' close'))), {
       role: 'dialog', 'aria-label': `Choose ${r.label}`,
     });
@@ -3052,11 +3701,12 @@ export class ObjectWindowView {
   /** Relations. `fold`: the data-object property list's foldable section
    *  (collapsed by default, read-only note once in the header); custom
    *  reference properties are drawn in their category sections there. */
-  private relations(node: StructureNode, fold = false): HTMLElement | null {
+  private relations(node: StructureNode, fold = false, skipCustom = fold, inMask?: ReadonlySet<string>): HTMLElement | null {
     const obj = node.obj;
     const groups: Array<[string, string[]]> = [];
     if (obj) {
-      const roles = Object.keys(obj.references).filter(r => obj.references[r].length && !HIDDEN_ROLES.test(r) && !(fold && isCustomKey(r)));
+      // A reference the property mask shows as a row is not repeated here.
+      const roles = Object.keys(obj.references).filter(r => obj.references[r].length && !HIDDEN_ROLES.test(r) && !(skipCustom && isCustomKey(r)) && !inMask?.has(r));
       const rank = (r: string) => { const i = ROLE_ORDER.indexOf(r); return i < 0 ? ROLE_ORDER.length : i; };
       roles.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
       const labels = this.model?.labels[obj.type];
@@ -3318,4 +3968,48 @@ function mark(text: string, q: string): Node[] {
   const m = document.createElement('mark');
   m.textContent = text.slice(i, i + q.length);
   return [document.createTextNode(text.slice(0, i)), m, document.createTextNode(text.slice(i + q.length))];
+}
+
+/** Keep every open in-row editor (`.ow-pop`) inside the pane: one opened
+ *  from a value far right (a wide rich text editor) is moved left, and
+ *  narrowed when the pane is narrower than it. */
+/** Options from which a choice's dropdown has a search field. */
+export const CHOICE_SEARCH_MIN = 9;
+/** Segmented buttons only for up to three options whose names fit one
+ *  narrow value column (about 30 characters in all). */
+export function fitsSegments(opts: ReadonlyArray<{ name: string }>): boolean {
+  // Within the narrowest field of two columns (about 184 px): up to 20
+  // characters with each segment's padding ("Inside · Outside · None").
+  return opts.length > 0 && opts.length <= 3 && opts.reduce((n, o) => n + o.name.length, 0) <= 20;
+}
+
+export function fitPops(pane: HTMLElement, inset = 8): void {
+  const box = pane.getBoundingClientRect();
+  const right = box.left + pane.clientLeft + (pane.clientWidth || box.width) - inset;
+  const left = box.left + inset;
+  // Vertical room: the pane's visible height under its sticky header.
+  const head = pane.querySelector<HTMLElement>('.ow-mask-top')?.getBoundingClientRect();
+  const top = Math.max(box.top, head && head.bottom > box.top ? head.bottom : box.top) + inset;
+  const bottom = box.top + pane.clientTop + (pane.clientHeight || box.height) - inset;
+  for (const pop of pane.querySelectorAll<HTMLElement>('.ow-pop')) {
+    pop.style.removeProperty('left');
+    pop.style.removeProperty('max-width');
+    pop.style.removeProperty('max-height');
+    pop.classList.remove('up');
+    if (right - left <= 0) continue;
+    let r = pop.getBoundingClientRect();
+    if (r.width > right - left) { pop.style.maxWidth = `${Math.floor(right - left)}px`; r = pop.getBoundingClientRect(); }
+    const over = Math.min(r.right - right, r.left - left);
+    if (over > 0) pop.style.left = `${(parseFloat(getComputedStyle(pop).left) || 0) - over}px`;
+    // Too little room below and more above: it opens upward, above its anchor.
+    if (bottom - top <= 0 || r.bottom <= bottom) continue;
+    const anchor = (pop.offsetParent as HTMLElement | null)?.getBoundingClientRect();
+    if (!anchor) continue;
+    const below = bottom - anchor.bottom;
+    const above = anchor.top - top;
+    if (above > below) {
+      pop.classList.add('up');
+      if (r.height > above) pop.style.maxHeight = `${Math.floor(above)}px`;
+    } else pop.style.maxHeight = `${Math.max(120, Math.floor(below))}px`;
+  }
 }

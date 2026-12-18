@@ -42,6 +42,8 @@
 
 import { ecString, formatEcLiteral, validateEcIdentifier } from './ec-guards';
 import { resolveNamespace } from './namespace';
+import { calendarDateOf, dateLiteral } from './calendar-date';
+import { richTextProblem, sameRichText } from './rich-text';
 
 // ── the description as BMP sends it ─────────────────────────────────
 
@@ -88,6 +90,44 @@ export interface FieldDescription {
   methodVisibility?: string;
   expert?: { cs?: boolean; web?: boolean };
   locationsWhereVisible?: string[];
+  /** The class that computes the value (`ImplVisitorDto.className`): set
+   *  for derived values, which Configuration Studio never shows. */
+  implVisitor?: string;
+  disabledByFeatureToggle?: boolean;
+  deprecatedFeature?: boolean;
+  /** A localisation key or text shown as a hint under the field. */
+  hintText?: string;
+  /** The value is a secret (a password): never shown. */
+  secret?: boolean;
+  /** Which other properties this enum property shows or enables, per constant. */
+  enumConditionals?: EnumConditional[];
+  /** Which other properties this boolean property hides or disables. */
+  booleanTrigger?: BooleanTrigger;
+  /** Suggested texts of a text property (a combo box). */
+  stringComboAlternatives?: string[];
+  /** The type an expression property must return. */
+  expressionReturnType?: string;
+}
+
+/** BMP's `EnumConditionalDto`: `properties` are shown for the constants in
+ *  `show`, hidden for those in `hide`, else `defaultShown`; enabled likewise. */
+export interface EnumConditional {
+  properties: string[];
+  show: string[];
+  hide: string[];
+  defaultShown: boolean;
+  enable: string[];
+  disable: string[];
+  defaultEnabled: boolean;
+}
+
+/** BMP's `BooleanConditionalTriggerDto`: accessors hidden or disabled while
+ *  the boolean is true or false. */
+export interface BooleanTrigger {
+  hideWhenTrue: string[];
+  hideWhenFalse: string[];
+  disableWhenTrue: string[];
+  disableWhenFalse: string[];
 }
 
 /** Facts of a custom property's definition object. */
@@ -165,6 +205,18 @@ export interface TypePropertySchema {
   /** Definition RID → item count of a list set longer than LIST_ITEMS_MAX
    *  (its items are cut; the row is read-only and says why). */
   listTooLong?: Record<string, number>;
+  /** Enum type → its constants, for the enum fields of this type (from the
+   *  type catalogue, `LoadTypeConfigCommand`). Absent when it could not be
+   *  read: enum rows are then read-only. */
+  enums?: Record<string, string[]>;
+  /** Display texts from the server's label bundle, keyed by localisation key
+   *  without `#L#` (`Nameable.name.displayName`), and enum labels keyed
+   *  `<EnumType>.<CONSTANT>`. Attached by the worker to the answer only. */
+  labels?: Record<string, string>;
+  /** When the label bundle the texts come from was read (ms). */
+  labelsAt?: number;
+  /** Why no label bundle could be read. */
+  labelsError?: string;
 }
 
 /** `rec[key]` only when `key` is a string and an OWN key of `rec`: a
@@ -231,6 +283,32 @@ export function parseFieldDescription(raw: unknown): FieldDescription | null {
   set('enumConstants', strings(v.enumConstants));
   set('methodVisibility', str(v.methodVisibility) || undefined);
   set('locationsWhereVisible', strings(v.locationsWhereVisible));
+  for (const k of ['disabledByFeatureToggle', 'deprecatedFeature', 'secret'] as const) set(k, flag(v[k]));
+  const impl = v.implVisitor as { className?: unknown } | null | undefined;
+  if (impl && typeof impl === 'object') out.implVisitor = str(impl.className) || 'unknown';
+  else if (typeof impl === 'string' && impl) out.implVisitor = impl;
+  set('hintText', str(v.hintText) || undefined);
+  set('stringComboAlternatives', strings(v.stringComboAlternatives));
+  set('expressionReturnType', str(v.expressionReturnType) || undefined);
+  const conditionals = list(v.enumConditionals).flatMap((c): EnumConditional[] => {
+    if (!c || typeof c !== 'object') return [];
+    const o = c as Record<string, unknown>;
+    const properties = strings(o.properties);
+    if (!properties.length) return [];
+    return [{
+      properties, show: strings(o.show), hide: strings(o.hide), defaultShown: o.defaultShown !== false,
+      enable: strings(o.enable), disable: strings(o.disable), defaultEnabled: o.defaultEnabled !== false,
+    }];
+  });
+  set('enumConditionals', conditionals);
+  const trigger = v.booleanConditionalTrigger as Record<string, unknown> | null | undefined;
+  if (trigger && typeof trigger === 'object') {
+    const t: BooleanTrigger = {
+      hideWhenTrue: strings(trigger.hideWhenTrue), hideWhenFalse: strings(trigger.hideWhenFalse),
+      disableWhenTrue: strings(trigger.disableWhenTrue), disableWhenFalse: strings(trigger.disableWhenFalse),
+    };
+    if (Object.values(t).some(a => a.length)) out.booleanTrigger = t;
+  }
   if (expert && typeof expert === 'object' && (expert.cs === true || expert.web === true)) {
     out.expert = { ...(expert.cs === true ? { cs: true } : {}), ...(expert.web === true ? { web: true } : {}) };
   }
@@ -251,7 +329,7 @@ export function parseFieldDescription(raw: unknown): FieldDescription | null {
 // ── kinds and editability ─────────────────────────────────────────────
 
 export type PropertyKind =
-  | 'text' | 'multiline' | 'rich' | 'number' | 'boolean' | 'choice' | 'listItem'
+  | 'text' | 'multiline' | 'rich' | 'number' | 'boolean' | 'choice' | 'listItem' | 'enum'
   | 'date' | 'reference' | 'principal' | 'referenceList' | 'code' | 'file' | 'other';
 
 /** Reference kinds: one object, one user or group (treated exactly like a
@@ -263,12 +341,24 @@ export function isReferenceKind(k: string): k is ReferenceKind {
   return REFERENCE_KINDS.has(k as PropertyKind);
 }
 
-/** Kinds this package can write. */
-export type EditKind = 'text' | 'multiline' | 'number' | 'boolean' | 'choice' | 'listItem' | ReferenceKind;
-export const EDIT_KINDS: ReadonlySet<PropertyKind> = new Set<EditKind>(['text', 'multiline', 'number', 'boolean', 'choice', 'listItem', 'reference', 'principal', 'referenceList']);
+/** Kinds this package can write: the custom ones, plus rich text, enum
+ *  constants, calendar dates and code (built-in properties; rich text and
+ *  dates also of a custom property whose definition class stores them). */
+export type EditKind = 'text' | 'multiline' | 'number' | 'boolean' | 'choice' | 'listItem' | 'rich' | 'enum' | 'date' | 'code' | ReferenceKind;
+export const EDIT_KINDS: ReadonlySet<PropertyKind> = new Set<EditKind>([
+  'text', 'multiline', 'number', 'boolean', 'choice', 'listItem', 'rich', 'enum', 'date', 'code', 'reference', 'principal', 'referenceList',
+]);
 export function isEditKind(k: string): k is EditKind {
   return EDIT_KINDS.has(k as PropertyKind);
 }
+/** Kinds a custom property definition may be written as (its class decides
+ *  further: STORED_CLASSES). Rich text of custom definitions is not
+ *  measured: read-only. Calendar dates of a plain DateMethodConfig are
+ *  written like the built-in dates (`date("YYYY-MM-DD")`, a clear for "Not
+ *  set"). */
+const CUSTOM_EDIT_KINDS: ReadonlySet<PropertyKind> = new Set<PropertyKind>([
+  'text', 'multiline', 'number', 'boolean', 'choice', 'listItem', 'date', 'reference', 'principal', 'referenceList',
+]);
 
 export type ReadOnlyReason =
   | 'built-in' | 'hidden' | 'calculated' | 'read-only' | 'historical' | 'unread-definition' | 'later'
@@ -289,6 +379,9 @@ export const STORED_CLASSES: Readonly<Record<string, readonly PropertyKind[]>> =
   NumberMethodConfig: ['number'],
   BooleanMethodConfig: ['boolean'],
   ListMethodConfig: ['listItem'],
+  // A calendar date (measured on BMP 5.6.20: `date("YYYY-MM-DD")` and
+  // `_o.clear(<accessor>)`). The Historical date class is not measured: read-only.
+  DateMethodConfig: ['date'],
 };
 const HISTORICAL_STORED: Readonly<Record<string, readonly PropertyKind[]>> = {
   HistoricalTextMethodConfig: ['text', 'multiline'],
@@ -367,7 +460,7 @@ export const DATED_NOTE = 'Takes effect from today; earlier dates keep the old v
 
 const LATER: Readonly<Record<PropertyKind, string>> = {
   text: '', multiline: '', number: '', boolean: '', choice: '', listItem: '', reference: '', principal: '', referenceList: '',
-  rich: 'rich text', date: 'dates', code: 'code properties', file: 'files', other: 'this kind of value',
+  rich: 'rich text', date: 'dates', enum: 'this kind of value', code: 'code properties', file: 'files', other: 'this kind of value',
 };
 
 /** "Editing <what> comes in a later version", the one wording for kinds
@@ -431,10 +524,14 @@ function isPrincipalRef(f: FieldDescription): boolean {
   return /^\s*root\.(user|group)\b/.test(source) || /^\s*SELECT\s+(User|Group)\b/i.test(source);
 }
 
-export function kindOf(f: FieldDescription): { kind: PropertyKind; integer?: boolean } {
+/** The kind of a field. `enums`: the enum types known from the type
+ *  catalogue (a built-in enum field names its enum class as its type and
+ *  carries no constants of its own). */
+export function kindOf(f: FieldDescription, enums?: Readonly<Record<string, readonly string[]>>): { kind: PropertyKind; integer?: boolean } {
   // A single list item (stored as a reference to one item of the list set).
   // A multiselect list keeps its items in a form not measured yet: read-only.
   if (f.type === 'ListPropertySetItem' && !f.multiselect) return { kind: 'listItem' };
+  if (!f.reference && !f.customField && (ownValue(enums, f.type) || f.enumConstants?.length)) return { kind: 'enum' };
   if (f.multiselect || (f.reference && f.type === 'List')) return { kind: 'referenceList' };
   if (f.reference) return { kind: isPrincipalRef(f) ? 'principal' : 'reference' };
   if (f.type === 'boolean' || f.type === 'Boolean') return { kind: 'boolean' };
@@ -488,6 +585,21 @@ export function byTypeBlock(f: FieldDescription, def: DefinitionFacts): 'selecti
   return null;
 }
 
+/** Allowed types that Extended Code cannot `SELECT` (interfaces), with the
+ *  classes that stand for them. Measured on BMP: `SELECT PeriodStorage`
+ *  fails with "Type PeriodStorage not found"; the periods are SystemPeriod
+ *  (Year … Minute) and CustomPeriod objects. `Principal` (the access lists)
+ *  likewise; its objects are users and groups. */
+export const SELECT_AS: Readonly<Record<string, readonly string[]>> = {
+  PeriodStorage: ['SystemPeriod', 'CustomPeriod'],
+  Principal: ['User', 'Group'],
+};
+/** The classes `SELECT` lists for allowed `types` (SELECT_AS for an
+ *  interface), each once, in order. */
+export function selectableTypes(types: readonly string[]): string[] {
+  return [...new Set(types.flatMap(t => (Object.hasOwn(SELECT_AS, t) ? SELECT_AS[t] : [t])))];
+}
+
 /** Where the allowed objects of reference definition `def` come from: its
  *  expression, or the field description's allowed types (each once, in
  *  order; exact class when `allowOnlyExactClass` is true). Undefined when
@@ -496,7 +608,7 @@ export function allowedSourceOf(f: FieldDescription, def: DefinitionFacts | unde
   if (!def) return undefined;
   if (def.hasExpression) return { mode: 'advanced' };
   if (byTypeBlock(f, def)) return undefined;
-  return { mode: 'by-type', types: [...new Set(f.referenceConstraints!.allowedTypes)], exactClass: f.referenceConstraints?.allowOnlyExactClass === true };
+  return { mode: 'by-type', types: selectableTypes(f.referenceConstraints!.allowedTypes), exactClass: f.referenceConstraints?.allowOnlyExactClass === true };
 }
 
 /**
@@ -537,7 +649,7 @@ export function classifyField(
   else if (f.calculated) editability = no('calculated');
   else if (f.readOnly || f.editable !== true) editability = no('read-only');
   else if (kind === 'choice' && !f.options?.length) editability = no('no-options');
-  else if (!EDIT_KINDS.has(kind)) editability = no('later');
+  else if (!CUSTOM_EDIT_KINDS.has(kind)) editability = no('later');
   else if (opts.unreadDefinition || !def) editability = no('unread-definition');
   // References are written with a plain change also on a Historical class.
   else if (historical && !historicalWrites && !ref) editability = no('historical');
@@ -565,6 +677,8 @@ export function classifyField(
     // A historical list item is never cleared (a clear removes its history).
     ...(kind === 'listItem' && def?.allowBlank === true && !historical ? { allowBlank: true } : {}),
     ...(ref && referenceMayBeEmpty(kind, def, f, historical) ? { allowBlank: true } : {}),
+    // A plain date may be emptied (a clear) unless its definition requires a value.
+    ...(kind === 'date' && !historical && def?.required !== true && def?.allowBlank !== false ? { allowBlank: true } : {}),
     ...(historical && editability.ok ? { dated: true } : {}),
     editability,
   };
@@ -652,6 +766,12 @@ export function storedValue(obj: ReadShape, key: string, kind: PropertyKind): st
   }
   if (!Object.hasOwn(obj.props, key)) return ABSENT;
   const v = obj.props[key];
+  if (kind === 'date') {
+    if (!v.text.trim()) return ABSENT;
+    // A date with a time of day keeps its text (not edited as a date).
+    return calendarDateOf(v.text) ?? v.text;
+  }
+  if (kind === 'enum') return v.text.trim() ? v.text.trim() : ABSENT;
   if (kind === 'boolean' || v.kind === 'boolean') return String(v.bool ?? v.text === 'true');
   if (kind === 'number') {
     const exact = normalizeDecimal(v.text.trim());
@@ -689,9 +809,14 @@ export function sameReferences(a: string, b: string): boolean {
  *  references by RID, lists of references as sets of RIDs, text exactly (an
  *  empty text may be stored as absent). Absent equals only absent. */
 export function storedEquals(kind: EditKind, sent: string, stored: string): boolean {
-  if (stored === ABSENT) return sent === ABSENT || ((kind === 'text' || kind === 'multiline') && sent === '');
+  const textual = kind === 'text' || kind === 'multiline' || kind === 'rich' || kind === 'code';
+  if (stored === ABSENT) return sent === ABSENT || (textual && sent === '');
   if (sent === ABSENT) return false;
   switch (kind) {
+    case 'rich': return sameRichText(sent, stored);
+    case 'code': return sent.replace(/\r\n/g, '\n') === stored.replace(/\r\n/g, '\n');
+    case 'enum':
+    case 'date': return sent === stored;
     case 'number': {
       const a = normalizeDecimal(sent.trim());
       return a != null && a === normalizeDecimal(stored.trim());
@@ -803,6 +928,23 @@ export function encodeCustomValue(
     case 'choice':
       if (!ctx.options?.includes(value)) return { error: 'Not one of the allowed values' };
       return textLiteral(value);
+    case 'enum':
+      // Measured: the constant's name as a string (`headerStyle := "OUTSIDE"`).
+      if (!ctx.options?.includes(value) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) return { error: 'Not one of the allowed values' };
+      return textLiteral(value);
+    case 'rich': {
+      // An HTML string (measured), already in the sanitiser's form.
+      const problem = richTextProblem(value.replace(/\r\n/g, '\n'));
+      if (problem) return { error: problem };
+      return textLiteral(value.replace(/\r\n/g, '\n'));
+    }
+    case 'code':
+      // The code as a string (measured on CorpoExtendedExpression).
+      return textLiteral(value.replace(/\r\n/g, '\n'));
+    case 'date':
+      // `date("YYYY-MM-DD")`; "Not set" is `_o.clear(<accessor>)` (measured).
+      if (value === ABSENT) return ctx.allowBlank ? { clear: true } : { error: 'This property cannot be left not set' };
+      return dateLiteral(value);
     case 'listItem': {
       if (value === ABSENT) return ctx.allowBlank ? { clear: true } : { error: 'This property cannot be left not set' };
       if (!RID_DIGITS.test(value)) return { error: 'Not an item RID' };
@@ -898,7 +1040,7 @@ export function changeLineSize(c: Pick<CustomChange, 'accessor' | 'value' | 'kin
     const legacy = id !== undefined ? legacyItemRef(rid, id) : '';
     return legacy.length > lookup.length ? legacy : lookup;
   };
-  if (c.kind === 'listItem' && c.value === ABSENT) {
+  if ((c.kind === 'listItem' || c.kind === 'date') && c.value === ABSENT) {
     try { return clearLine('_o', c.accessor).length; } catch { /* estimate below */ }
   } else if (c.kind !== 'listItem' || id !== undefined) {
     const enc = encodeCustomValue(c.kind, c.value, { items: new Set([c.value]), options: [c.value], itemRef });
@@ -908,7 +1050,8 @@ export function changeLineSize(c: Pick<CustomChange, 'accessor' | 'value' | 'kin
   }
   // ecString escapes at most double the text; 40 covers `_o.change( := )` and quotes.
   const value = typeof c.value === 'string' ? c.value : '';
-  return c.accessor.length + 40 + (c.kind === 'text' || c.kind === 'multiline' || c.kind === 'choice' ? value.length * 2 : c.kind === 'listItem' ? 400 : value.length + 10);
+  const textual = c.kind === 'text' || c.kind === 'multiline' || c.kind === 'choice' || c.kind === 'rich' || c.kind === 'code' || c.kind === 'enum';
+  return c.accessor.length + 40 + (textual ? value.length * 2 : c.kind === 'listItem' ? 400 : value.length + 10);
 }
 
 /** Characters a type's EC namespace (`resolveNamespace`) is counted with

@@ -299,7 +299,7 @@ export interface AiTurnMetrics {
     /** Convenient direct failure text; `result` remains the canonical trace. */
     error?: string;
   }>;
-  limitReason?: 'calls' | 'rounds' | 'time' | 'stagnation';
+  limitReason?: 'calls' | 'rounds' | 'time' | 'stagnation' | 'context';
 }
 
 /** One transcript turn. The panel owns the transcript and sends it whole on

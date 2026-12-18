@@ -328,10 +328,10 @@ describe('object window editing', () => {
     expect(blk.textContent).toContain('Unsaved');
     expect(root.querySelector(`.ow-row[data-rid="${BTN}"] .ow-dia`)).not.toBeNull();
     expect(root.querySelector(`.ow-row[data-rid="${BTN}"] .ow-sr`)?.textContent).toBe('1 unsaved change');
-    expect(root.querySelector('.ow-bar-long')?.textContent).toBe('1 unsaved change');
+    expect(root.querySelector('.ow-bar-long')?.textContent).toBe('1 change');
     // Gate switch is editable and counts separately.
     root.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Use show expression"]')!.click();
-    expect(root.querySelector('.ow-bar-long')?.textContent).toBe('2 unsaved changes');
+    expect(root.querySelector('.ow-bar-long')?.textContent).toBe('2 changes');
     root.querySelector<HTMLButtonElement>('[aria-label="Revert Expression"]')!.click();
     expect(controller.dirtyCount).toBe(1);
   });
@@ -346,6 +346,27 @@ describe('object window editing', () => {
     await flush();
     expect(controller.dirtyCount).toBe(0);
     expect(view.editing).toBe(false);
+  });
+
+  it('Revert while the code editor is open closes it: the reverted text is not shown, Done stages nothing', async () => {
+    const { root, view, controller, editor } = mount();
+    await controller.open(VIEW, { type: 'InputView' });
+    view.select(BTN);
+    root.querySelector<HTMLButtonElement>('[aria-label="Edit Expression"]')!.click();
+    const ed = editor.last();
+    ed.area.value = 'typed := 1';
+    ed.area.dispatchEvent(new Event('input'));
+    await new Promise(r => setTimeout(r, 250));
+    expect(controller.dirtyCount).toBe(1);
+    root.querySelector<HTMLButtonElement>('[aria-label="Revert Expression"]')!.click();
+    await flush();
+    expect(controller.dirtyCount).toBe(0);
+    expect(view.editing).toBe(false);
+    expect(root.contains(ed.area)).toBe(false);
+    expect(root.querySelector('.ow-blk')?.textContent ?? '').not.toContain('typed := 1');
+    ed.onDone();
+    await new Promise(r => setTimeout(r, 250));
+    expect(controller.dirtyCount).toBe(0);
   });
 
   it('Discard closes an open code editor: the stored value shows again, as after Escape', async () => {

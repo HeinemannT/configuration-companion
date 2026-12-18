@@ -3,20 +3,21 @@
  * worker tells the page.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { asOf, elapsedText, progressLine, progressReporter, progressShare, readSummary, type AtlasReadProgress } from '../progress';
+import { elapsedText, progressLine, progressReporter, progressShare, readSummary, type AtlasReadProgress } from '../progress';
 
 const at = (step: AtlasReadProgress['step'], done: number, total: number): AtlasReadProgress => ({ step, done, total, startedAt: 0 });
 
 describe('Atlas read progress', () => {
   it('names the step and counts the types where the step has a count', () => {
-    expect(progressLine(at('properties', 0, 0))).toBe('Step 1 of 3: Reference properties');
-    expect(progressLine(at('held', 12, 140))).toBe('Step 2 of 3: What the references hold, 12 of 140 types');
-    expect(progressLine(at('counts', 1, 1))).toBe('Step 3 of 3: Objects per type, 1 of 1 type');
+    expect(progressLine(at('properties', 0, 0))).toBe('Step 1 of 4: Reference properties');
+    expect(progressLine(at('builtin', 3, 24))).toBe('Step 2 of 4: Built-in types, 3 of 24 types');
+    expect(progressLine(at('held', 12, 140))).toBe('Step 3 of 4: What the references hold, 12 of 140 types');
+    expect(progressLine(at('counts', 1, 1))).toBe('Step 4 of 4: Objects per type, 1 of 1 type');
     expect(progressLine(at('held', 1200, 1400))).toContain('1,200 of 1,400');
   });
 
   it('only grows over the whole read', () => {
-    const shares = [at('properties', 0, 0), at('held', 0, 10), at('held', 5, 10), at('held', 10, 10), at('counts', 0, 4), at('counts', 4, 4)].map(progressShare);
+    const shares = [at('properties', 0, 0), at('builtin', 0, 5), at('builtin', 5, 5), at('held', 0, 10), at('held', 5, 10), at('held', 10, 10), at('counts', 0, 4), at('counts', 4, 4)].map(progressShare);
     for (let i = 1; i < shares.length; i++) expect(shares[i]).toBeGreaterThanOrEqual(shares[i - 1]);
     expect(shares[0]).toBe(0);
     expect(shares.at(-1)).toBe(1);
@@ -28,14 +29,12 @@ describe('Atlas read progress', () => {
     expect(elapsedText(6240)).toBe('6.2 s');
     expect(elapsedText(42_400)).toBe('42 s');
     expect(elapsedText(125_000)).toBe('2 min 5 s');
-    expect(readSummary(284, 1912, 6200)).toBe('284 types, 1,912 references, read in 6.2 s');
-    expect(readSummary(1, 1, null)).toBe('1 type, 1 reference');
   });
 
-  it('says the time of the read, with the day when it was not today', () => {
-    const read = new Date(2026, 10, 27, 14, 32).getTime();
-    expect(asOf(read, new Date(2026, 10, 27, 18, 0).getTime())).toBe('as of 14:32');
-    expect(asOf(read, new Date(2026, 10, 28, 9, 0).getTime())).toBe('as of 27 Nov 14:32');
+  it('sums up a read in the one date form of the page, without its duration', () => {
+    const read = new Date(2026, 11, 17, 14, 35).getTime();
+    expect(readSummary(21, 234, read)).toBe('21 types · 234 references · read 17 Dec 14:35');
+    expect(readSummary(1, 1, null)).toBe('1 type · 1 reference');
   });
 
   it('passes on a new step and the last type of a step at once, and the rest at most every interval', () => {

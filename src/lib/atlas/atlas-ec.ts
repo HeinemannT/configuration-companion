@@ -9,11 +9,17 @@
  *     no way to name a class or a property from a value, so the class and
  *     the properties are in the text: one short script per class and group
  *     of properties, the same text on every read.
- *  3. `buildAtlasObjectEc`: the command's context object, its name and class.
- *  4. `buildAtlasRouteRowsEc`: the objects along one route.
+ *  3. `buildAtlasCountsEc`: how many objects a few classes have, for the
+ *     classes no held read counts.
+ *  4. `buildAtlasObjectEc`: the command's context object, its name and class.
+ *  5. `buildAtlasRouteRowsEc`: the objects along one route.
+ *
+ * The built-in references come from BMP's field descriptions (builtin.ts)
+ * and share the held read of their class.
  */
 import { constantScript, varyingScript, SCRIPT_LIMITS } from '../script-kinds';
 import type { AtlasEdge, AtlasModel, AtlasObjectRef, AtlasReverse, AtlasStep, AtlasType } from './model';
+import { objectTarget, type BuiltInRef } from './builtin';
 
 export const ATLAS_FIELD = '\u0001';
 export const ATLAS_ROW = '\u0002';
@@ -117,10 +123,39 @@ export function buildAtlasHeldEc(cls: string, props: readonly string[]): string[
   return scripts;
 }
 
-/** How many objects one class has: for a class that is only ever referenced, so no held read counts it. */
-export function buildAtlasCountEc(cls: string): string {
-  if (!CLASS_NAME.test(cls)) throw new Error(`Not a class name: ${cls}`);
-  return varyingScript('buildAtlasCountEc', `_q := LIST().merge(SELECT ${cls})\n"#${F}" + _q.size() + "${F}" + _q.size() + "${R}"`);
+const countLine = (cls: string) => `_o := _o + "${cls}${F}" + LIST().merge(SELECT ${cls}).size() + "${R}"`;
+const countText = (classes: readonly string[]) => `_o := ""\n${classes.map(countLine).join('\n')}\n_o`;
+
+/** `classes` in groups that each fit one varying script of `buildAtlasCountsEc`. */
+export function atlasCountGroups(classes: readonly string[]): string[][] {
+  const groups: string[][] = [];
+  let group: string[] = [];
+  for (const cls of [...new Set(classes)].sort()) {
+    if (!CLASS_NAME.test(cls)) throw new Error(`Not a class name: ${cls}`);
+    if (group.length && countText([...group, cls]).length > SCRIPT_LIMITS.varying) { groups.push(group); group = []; }
+    group.push(cls);
+  }
+  if (group.length) groups.push(group);
+  return groups;
+}
+
+/** How many objects each class of one group (`atlasCountGroups`) has. */
+export function buildAtlasCountsEc(group: readonly string[]): string {
+  for (const cls of group) if (!CLASS_NAME.test(cls)) throw new Error(`Not a class name: ${cls}`);
+  return varyingScript('buildAtlasCountsEc', countText(group));
+}
+
+/** What `buildAtlasCountsEc` answered: class → objects. */
+export function parseAtlasCounts(log: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const row of log.split(R)) {
+    const p = row.split(F);
+    if (p.length < 2) continue;
+    const cls = p[0].replace(/^[\s\S]*\n/, '').trim();
+    const n = Number(p[1].trim());
+    if (CLASS_NAME.test(cls) && Number.isFinite(n) && /^\d+$/.test(p[1].trim())) out[cls] = n;
+  }
+  return out;
 }
 
 export function parseAtlasHeld(log: string): Record<string, string[]> {
@@ -154,9 +189,23 @@ export function parseAtlasHeldCounts(log: string): AtlasHeldCounts {
  * Put the properties and what they were seen to hold together. `held` is
  * keyed by class, then property; a class in `unread` could not be read.
  */
+/**
+ * The built-in part of a read (builtin.ts): the references rules 1 to 4 left
+ * in, the names of the built-in types read and of their properties, and which
+ * classes are object types (rule 5).
+ */
+export interface AtlasBuiltInRead {
+  refs: readonly BuiltInRef[];
+  /** Class → the name Atlas gives a built-in type (BMP gives none in the field description). */
+  names: Readonly<Record<string, string>>;
+  /** Property ID → its name. */
+  labels: Readonly<Record<string, string>>;
+  isObjectType: (cls: string) => boolean;
+}
+
 export function assembleAtlasModel(
   properties: readonly AtlasProperty[], held: Record<string, Record<string, string[]>>, unread: readonly string[] = [],
-  counts: Record<string, AtlasHeldCounts> = {},
+  counts: Record<string, AtlasHeldCounts> = {}, builtIn?: AtlasBuiltInRead,
 ): AtlasModel {
   const types: Record<string, AtlasType> = {};
   const edges: AtlasEdge[] = [];
@@ -174,19 +223,35 @@ export function assembleAtlasModel(
       edges.push({ from: link.cls, prop: p.id, label: link.label || p.name, multi: p.multi, to, declared: p.types.length > 0 && seen.every(x => p.types.includes(x)), ...(c?.filled[p.id] != null ? { filled: c.filled[p.id] } : {}), ...(p.historical ? { historical: true } : {}), ...(p.advanced ? { advanced: true } : {}) });
     }
   }
-  // A class that is only referenced: BMP gives no name here, its count was read on its own.
-  for (const [cls, c] of Object.entries(counts)) if (!types[cls] && c.count != null) types[cls] = { cls, name: '', count: c.count, seen: c.seen ?? c.count };
+  for (const r of builtIn?.refs ?? []) {
+    const c = counts[r.cls];
+    const seen = held[r.cls]?.[r.prop] ?? [];
+    const to = [...new Set([...r.types, ...seen])].sort();
+    // Rule 5: a reference that only points at configuration is plumbing.
+    if (!objectTarget(to, builtIn!.isObjectType)) continue;
+    // Rule 6: a built-in type without objects on this server adds no references.
+    if (c?.count === 0) continue;
+    types[r.cls] ??= { cls: r.cls, name: builtIn!.names[r.cls] ?? '', ...(c?.count != null ? { count: c.count } : {}), ...(c?.seen != null ? { seen: c.seen } : {}) };
+    edges.push({ from: r.cls, prop: r.prop, label: builtIn!.labels[r.prop] || r.prop, multi: r.multi, to, declared: r.types.length > 0 && seen.every(x => r.types.includes(x)), ...(c?.filled[r.prop] != null ? { filled: c.filled[r.prop] } : {}), builtIn: true });
+  }
+  // A class that is only referenced, or one read without a connection: its count was read on its own.
+  // An empty built-in type stays out unless a reference points at it (rule 6).
+  const targeted = new Set(edges.flatMap(e => e.to));
+  const emptyBuiltIn = (cls: string, n: number) => n === 0 && !!builtIn?.names[cls] && !targeted.has(cls);
+  for (const [cls, c] of Object.entries(counts)) if (!types[cls] && c.count != null && !emptyBuiltIn(cls, c.count)) types[cls] ={ cls, name: builtIn?.names[cls] ?? '', count: c.count, seen: c.seen ?? c.count };
   edges.sort((a, b) => a.from.localeCompare(b.from) || a.prop.localeCompare(b.prop));
   return { types, edges, reverses, sample: ATLAS_SAMPLE, unread: [...unread].sort() };
 }
 
-/** What stage 2 has to read: per class, the references whose target the property does not name. */
-export function heldRequests(properties: readonly AtlasProperty[]): Array<{ cls: string; props: string[] }> {
+/** What the held step has to read: per class, its references, configured and built-in. */
+export function heldRequests(properties: readonly AtlasProperty[], builtIn: readonly BuiltInRef[] = []): Array<{ cls: string; props: string[] }> {
   const by = new Map<string, string[]>();
+  const add = (cls: string, prop: string) => { const l = by.get(cls) ?? []; if (!l.includes(prop)) l.push(prop); by.set(cls, l); };
   for (const p of properties) {
     if (p.reverse) continue;
-    for (const link of p.links) by.set(link.cls, [...(by.get(link.cls) ?? []), p.id]);
+    for (const link of p.links) add(link.cls, p.id);
   }
+  for (const r of builtIn) add(r.cls, r.prop);
   return [...by].map(([cls, props]) => ({ cls, props: props.sort() })).sort((a, b) => a.cls.localeCompare(b.cls));
 }
 

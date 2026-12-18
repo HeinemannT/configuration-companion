@@ -71,12 +71,12 @@ describe('the reference card', () => {
     expect(empty.querySelector('.ow-code')).toBeNull();
   });
 
-  it('a failed lookup keeps its quiet form', () => {
+  it('a failed lookup says why and offers Try again (never claims the object is missing)', () => {
     const card = document.createElement('div');
     fillRefCard(card, ref, cache({ found: false, error: 'HTTP 500' }), 'editor', () => undefined);
     expect(card.classList.contains('nf')).toBe(true);
-    expect(card.textContent).toBe('No object t.ceRisk on this server.');
-    expect(card.querySelector('button')).toBeNull();
+    expect(card.textContent).toBe('t.ceRisk could not be read: HTTP 500. Try again');
+    expect(card.querySelector('button')?.textContent).toBe('Try again');
   });
 
   it('a refill with nothing changed keeps the same button (a click under way is not lost)', () => {
@@ -101,5 +101,38 @@ describe('the model from the by-ID answer', () => {
     expect(client.resolvePolicyReferences).toHaveBeenCalledTimes(1);
     expect(out?.get('t.ceRisk')).toBe('9223372036854775807');
     expect(models.get('t.ceRisk')).toBe('DEFAULTS');
+  });
+});
+
+describe('the card in the Extended Code editor', () => {
+  const more = (openObject: () => void) => ({ openLabel: (n: string) => `Open ${n} in the Extended Code editor`, openObject });
+
+  it('code opens in the editor first; the object window is the second, quieter button', () => {
+    const card = document.createElement('div');
+    const open = vi.fn();
+    const openObject = vi.fn();
+    const t = target({ type: 'ExtendedExpression', name: 'Score', businessId: 'score', codeProp: 'expression' });
+    fillRefCard(card, ref, cache({ found: true, target: t }, { text: 'x := 1', prop: 'expression' } as TargetCode), 'editor', open, more(openObject));
+    const [first, second] = [...card.querySelectorAll<HTMLButtonElement>('.ow-card-h .ow-card-open')];
+    expect(first.getAttribute('aria-label')).toBe('Open Score in the Extended Code editor');
+    expect(second.getAttribute('aria-label')).toBe('Open Score in the object window');
+    expect(second.classList.contains('ow-card-alt')).toBe(true);
+    first.click();
+    expect(open).toHaveBeenCalledWith(t);
+    second.click();
+    expect(openObject).toHaveBeenCalledWith(t);
+  });
+
+  it('an object without code has nothing to edit: one button, the object window', () => {
+    const card = document.createElement('div');
+    const open = vi.fn();
+    const openObject = vi.fn();
+    fillRefCard(card, ref, cache({ found: true, target: target() }), 'editor', open, more(openObject));
+    const buttons = [...card.querySelectorAll<HTMLButtonElement>('.ow-card-h .ow-card-open')];
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].getAttribute('aria-label')).toBe('Open ceRisk in the object window');
+    buttons[0].click();
+    expect(openObject).toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
   });
 });

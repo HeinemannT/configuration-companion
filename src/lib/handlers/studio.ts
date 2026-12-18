@@ -13,7 +13,8 @@ import { createEcFrame } from '../ec-parser'
 import { readSummaries } from '../object-summaries'
 import { ecActivityDetail } from '../activity-format'
 import type { StudioChild, StudioChildField, StudioChildType } from '../types'
-import { environmentMatches, environmentMismatchError } from '../environment'
+import { environmentMatches, environmentMismatchError, environmentToken } from '../environment'
+import { noteFrameServed } from '../sender-trust'
 import { checkFailedLine, compareOpened, isOutcomeUnknown, CHANGED_IN_BMP, type BaseCheck } from '../save-check'
 
 // CVO child kind -> BMP class. Each populates a different `_data.*` map.
@@ -48,6 +49,12 @@ register('STUDIO_FETCH_CODE', async (msg, respond, meta) => {
   // would compare the draft with the wrong values.
   if (msg.environment !== undefined && !environmentMatches(ctx, msg.environment)) {
     respond({ type: 'STUDIO_CODE_DATA', ok: false, error: environmentMismatchError(ctx, msg.environment) }); return
+  }
+  // A code window (editor, Studio, code search) may save code only for an
+  // object it read here (SAVE_PROPERTY: frameMayWrite). Noted at the request,
+  // so "Save anyway" after a failed check read still reaches its object.
+  if (meta.senderKind === 'frame') {
+    await noteFrameServed({ tabId: meta.senderTabId, frameId: meta.senderFrameId, documentId: meta.senderDocumentId, url: meta.senderUrl }, environmentToken(ctx), [msg.rid])
   }
   try {
     // fetchCodeViaEc throws on a failed or cut-off read, so ok: true always

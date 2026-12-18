@@ -55,6 +55,44 @@ describe('landing from code search', () => {
     expect(toOrigin).toHaveBeenCalledWith(origin);
   });
 
+  it('marks the searched text on the landing line, as Code Search does', async () => {
+    const { root, controller } = mount();
+    await controller.land(EXPR, undefined, { focus: { prop: 'expression', line: 30 }, origin });
+    const marks = [...root.querySelectorAll('.ow-ln.hot mark.ow-hit')].map(m => m.textContent);
+    expect(marks).toEqual(['today']);
+    // Only the landing line.
+    expect(root.querySelectorAll('mark.ow-hit')).toHaveLength(1);
+  });
+
+  it('lands on the nearest line with the searched line when the code moved since the copy', async () => {
+    const { root, controller } = mount();
+    // The copy had the match on line 25; the stored code has it on line 30 now.
+    await controller.land(EXPR, undefined, { focus: { prop: 'expression', line: 25, text: '_d := today' }, origin });
+    const hot = root.querySelector('.ow-ln.hot');
+    expect(hot?.querySelector('.n')?.textContent).toBe('30');
+    expect([...root.querySelectorAll('.ow-ln.hot mark.ow-hit')].map(m => m.textContent)).toEqual(['today']);
+    expect(root.querySelector('.ow-trail-a.cur')?.textContent).toBe('Assessment create prepared · expression · line 30');
+  });
+
+  it('keeps the reported line when its text is nowhere in the code', async () => {
+    const { root, controller } = mount();
+    await controller.land(EXPR, undefined, { focus: { prop: 'expression', line: 25, text: '_gone := 1' }, origin });
+    expect(root.querySelector('.ow-ln.hot .n')?.textContent).toBe('25');
+  });
+
+  it('a single script shows its structure as a drawer behind the Structure button', async () => {
+    const { root, controller } = mount();
+    await controller.land(EXPR, undefined, { focus: { prop: 'expression', line: 30 }, origin });
+    const shell = root.querySelector<HTMLElement>('.ow')!;
+    expect(shell.dataset.single).toBe('true');
+    const btn = root.querySelector<HTMLElement>('.ow-tree-btn')!;
+    btn.click();
+    expect(shell.dataset.tree).toBe('open');
+    // Choosing the item closes the drawer again.
+    root.querySelector<HTMLElement>('.ow-tree [role="treeitem"]')?.click();
+    expect(shell.dataset.tree).toBe('closed');
+  });
+
   it('Back from the first step returns to the search; the same root keeps one history step', async () => {
     const { root, controller, onOrigin } = mount();
     await controller.open(EXPR);

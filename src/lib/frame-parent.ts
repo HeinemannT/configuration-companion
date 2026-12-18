@@ -61,6 +61,6 @@ export function parentIsServer(): Promise<boolean> {
 
 /** Tell the parent page the window's title (it names an object): only to a
  *  server page. */
-export function postTitleToParent(label: string): void {
-  void parentIsServer().then(ok => { if (ok) postToParent({ type: 'CREV_FRAME_TITLE', label }); });
+export function postTitleToParent(label: string, hint?: string): void {
+  void parentIsServer().then(ok => { if (ok) postToParent({ type: 'CREV_FRAME_TITLE', label, ...(hint ? { hint } : {}) }); });
 }

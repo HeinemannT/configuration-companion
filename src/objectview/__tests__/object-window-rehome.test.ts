@@ -275,13 +275,16 @@ describe('header pin and identity chips', () => {
     const { root, controller } = mount(src({ [VIEW]: linked }, [{ rid: TPL, name: 'Create process', type: 'CreateObjectView', businessId: 'process_create' }]));
     await controller.open(VIEW);
     await flush();
-    const chips = () => [...root.querySelectorAll('.ow-sub-ids .ow-chip')].map(c => `${c.querySelector('.k')?.textContent}=${c.querySelector('.v')?.textContent}`);
-    expect(chips()).toEqual(['Template ID=process_create', 'Instance ID=454', `RID=${VIEW}`]);
+    // The root selected: its header is the window head. The RID is in the Copy menu and on the ID's hover.
+    const chips = () => [...root.querySelectorAll('.ow-head .ow-chip')].map(c => `${c.querySelector('.k')?.textContent}=${c.querySelector('.v')?.textContent}`);
+    expect(chips()).toEqual(['Template ID=process_create', 'Instance ID=454']);
+    expect(root.querySelectorAll('.ow-head .ow-chip')[1].getAttribute('title')).toContain(`RID ${VIEW}`);
+    expect(root.querySelector('.ow-head .ow-menu')?.textContent).toContain(`RID${VIEW}`);
 
     const same = mount(src({ [VIEW]: linked }, [{ rid: TPL, name: 'Create process', type: 'CreateObjectView', businessId: '454' }]));
     await same.controller.open(VIEW);
     await flush();
-    expect([...same.root.querySelectorAll('.ow-sub-ids .ow-chip .k')].map(k => k.textContent)).toEqual(['ID', 'RID']);
+    expect([...same.root.querySelectorAll('.ow-head .ow-chip .k')].map(k => k.textContent)).toEqual(['ID']);
   });
 
   it('offers a page reload after a save', async () => {

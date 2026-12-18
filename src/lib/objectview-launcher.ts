@@ -11,6 +11,7 @@
 import { boundCtxForTab, getCtx, type SwContext } from './sw-context';
 import { launchFrame, resolveFrameTargetTabId } from './frame-launcher';
 import { environmentToken } from './environment';
+import { typeLabel } from './object-window-table';
 import { log } from './logger';
 import { prefetchObjectRoot } from './handlers/object-window';
 import type { ObjectWindowDraft, ObjectWindowFocus, ObjectWindowOrigin } from './types';
@@ -45,7 +46,8 @@ export async function openObjectViewWindow(
     log.swallow('objectview:ctxStore', e);
   });
 
-  const label = name ? `${type || 'Object'} · ${name}` : `Object · ${businessId || rid}`;
+  // "<name> · <type>" like every window; the window posts the title it reads.
+  const label = `${name || businessId || 'Object'} · ${typeLabel(type) || 'Object'}`;
   const frameLaunch = launchFrame({
     kind: 'objectview',
     path: `objectview/window.html#${rid}`,

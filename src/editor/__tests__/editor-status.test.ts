@@ -28,14 +28,12 @@ describe('editor action-row status', () => {
     expect(status.querySelector('.editor-status-message')?.textContent).toBe('');
   });
 
-  it('keeps the ordered compact and tight action-row contract in CSS', () => {
+  it('both editor windows show "Ln, Col" and the Preview key at any width: the row wraps instead of hiding them', () => {
     const css = readFileSync(join(__dirname, '..', 'editor.css'), 'utf8');
-    const compactAt = css.indexOf('@media (max-width: 760px)');
-    const tightAt = css.indexOf('@media (max-width: 680px)');
-
-    expect(compactAt).toBeGreaterThan(-1);
-    expect(tightAt).toBeGreaterThan(compactAt);
-    expect(css.slice(compactAt, tightAt)).toContain('.editor-status-compact { display: inline; }');
-    expect(css.slice(tightAt)).toContain('.editor-status:not(.editor-status--message)');
+    expect(css).not.toContain('.editor-status:not(.editor-status--message) { display: none; }');
+    expect(css).not.toContain('.editor-status-full { display: none; }');
+    expect(css).toMatch(/\.editor-actions \{ flex-wrap: wrap;/);
+    // The shared row (components.css) hides kbd chips below 760px; the editor's Preview keeps its key.
+    expect(css).toContain('.editor-actions .editor-run-preview kbd { display: inline-flex; }');
   });
 });

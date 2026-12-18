@@ -25,24 +25,26 @@ import { createObjectPicker, type ObjectPicker, type ObjectPickerSource, type Pi
 import { sendFireForget, sendRequestBounded } from '../lib/messaging';
 import { openObject } from '../lib/open-object';
 import { renderCodeLine } from '../editor-core/code-view';
+import { ecCommentStarts } from '../lib/ec-format';
 import { describeConnection } from '../lib/connection-copy';
 import { propHelp, typeInfo } from '../lib/object-window-table';
 import { ICON_SPRITE } from '../lib/icon-sprite';
 import { codeIndexStore, type IndexedObject } from '../lib/code-index-store';
 import { CONTEXT_LINES, NEEDS_INDEX_TEXT, effectiveObject, isWholeLine, indexSource, type CodeSearchHit, type CodeSearchOutcome, type CodeSearchProgress, type CodeSearchRequest, type CodeSearchSort, type CoverageMeta, type FoldedInstance, type SearchableObject } from '../lib/code-search';
-import { ALL_ROWS, PAGE_ROWS, ResultList, runAll } from './search-results';
+import { ALL_ROWS, PAGE_ROWS, ResultList, runAll, SHOW_ALL_MAX } from './search-results';
 import { reconcileChildren } from './keyed-dom';
 import type { RefResolution } from '../lib/code-ref-resolve';
 import {
-  addRecent, chosenLabels, coverageText, familyTree, fmt, indexFacets, indexText, kindTree, LINES_SHOWN, navRows, optionsText,
+  addRecent, chosenLabels, copyFooterText, coverageText, familyTree, fmt, indexFacets, indexText, kindTree, LINES_SHOWN, navRows, optionsText,
   parseRecents, plural, progressText, propLabel, removeRecent, rowKey, scopeText, step, summaryText, toggleEntry, topKinds, typeLabel, visibleLines, whereTree,
-  type FeedNow, type Filters, type IndexFacets, type RecentSearch, type TreeEntry, type WhereRoot,
+  type CopyLeftOut, type FeedNow, type Filters, type IndexFacets, type RecentSearch, type TreeEntry, type WhereRoot,
 } from './search-model';
 import { kindOfProp } from '../lib/object-window-table';
 import { patternProblem } from '../lib/code-search-match';
 import { emptyState } from '../lib/empty-state';
 import { watchWindowEnvironment } from '../lib/window-environment';
 import { fromParent, postToParent } from '../lib/frame-parent';
+import { onContextLost, showContextLostBar, watchExtensionContext } from '../lib/context-lost';
 import { copyWithFeedback } from '../lib/copy-feedback';
 import { cancelledText, isQuietEnd, NO_ANSWER_TEXT, startWatchdog, STATUS_TIMEOUT_MS, STOPPED_TEXT, type Watchdog } from './search-lifecycle';
 import { attrs, btn, el, icon, type Kid } from '../lib/dom';
@@ -571,13 +573,14 @@ function open(key: string, inEditor = false): void {
   const hit = hitOf(rid);
   const line = Number(lineStr);
   if (!hit) return;
+  // The line's text in the copy: the stored code may have moved since.
+  const text = hit.props.find(p => p.prop === prop)?.lines.find(l => l.line === line)?.text;
   if (inEditor) {
-    const text = hit.props.find(p => p.prop === prop)?.lines.find(l => l.line === line)?.text;
     sendFireForget({ type: 'OPEN_EDITOR', rid, property: prop, scrollToLine: line, ...(text ? { scrollToText: text } : {}) });
     return;
   }
   openObject(rid, hit, {
-    focus: { prop, line },
+    focus: { prop, line, ...(text?.trim() ? { text } : {}) },
     origin: { kind: 'search', label: run?.label ?? labelOf(), mode: searchMode(), ...(mode === 'text' ? { query } : {}) },
   });
 }
@@ -799,7 +802,22 @@ function scopeRow(): HTMLElement {
   row.append(filterMenu('where'));
   if (mode !== 'refs') row.append(filterMenu('kind'), filterMenu('type'));
   if (scope?.error) row.append(el('span', 'cs-scope-err', icon('i-warn', 'ic-sm'), scope.error));
+  // How the results are grouped sits with the filters, where the row wraps
+  // when the window is narrow (in the summary row it was cut off).
+  if (mode !== 'replace') row.append(foldChip());
   return row;
+}
+
+/** Fold instances: instances whose code is their template's join its row. */
+function foldChip(): HTMLButtonElement {
+  const f = chip('Fold instances', fold, () => {
+    fold = !fold;
+    try { localStorage.setItem(FOLD_KEY, fold ? 'on' : 'off'); } catch { /* storage blocked */ }
+    renderQa();
+    if (run && request()) void search(true);
+  }, 'Show instances whose code is their template\'s in the template\'s row');
+  f.classList.add('cs-fold');
+  return f;
 }
 
 // ── Where, Kind of code and Object type menus ─────────────────────
@@ -1149,11 +1167,11 @@ function closePick(): void {
 
 // ── rendering: results ────────────────────────────────────────────
 
-function renderLine(text: string, ranges: ReadonlyArray<readonly [number, number]>, hot = true): HTMLElement {
+function renderLine(text: string, ranges: ReadonlyArray<readonly [number, number]>, hot = true, inComment = false): HTMLElement {
   const out = el('span', 'cc');
   const marks = hot ? [...ranges].sort((a, b) => a[0] - b[0]) : [];
   const mark = (i: number) => { const mk = el('mark', ''); mk.dataset.m = String(i); return mk; };
-  out.append(...renderCodeLine(text, { layers: [{ ranges: marks, wrap: mark }] }));
+  out.append(...renderCodeLine(text, { layers: [{ ranges: marks, wrap: mark }], inComment }));
   return out;
 }
 
@@ -1172,7 +1190,8 @@ function renderSummary(): void {
   if (o) {
     kids.push(el('span', '', el('b', '', summaryText(o, searchMode()))));
     if (fold && o.rows < o.matchedObjects) kids.push(el('span', 'cs-muted', `in ${fmt(o.rows)} ${o.rows === 1 ? 'row' : 'rows'}`));
-    if (o.more || (o.coverage.searched < o.coverage.total)) kids.push(el('span', 'cs-muted', o.more ? `showing ${fmt(Math.min(run.hits.length, o.matchedObjects))}` : `in ${fmt(o.coverage.searched)} of ${fmt(o.coverage.total)} objects`));
+    // A capped list says how many it shows in its banner ("First 200 of 266"), once.
+    if (!o.more && o.coverage.searched < o.coverage.total) kids.push(el('span', 'cs-muted', `in ${fmt(o.coverage.searched)} of ${fmt(o.coverage.total)} objects`));
     if (mode === 'refs') kids.push(el('span', 'grow'), el('span', 'cs-muted', 'Comments and strings do not count'));
   } else {
     kids.push(el('span', '', `${fmt(run.hits.length)} ${run.hits.length === 1 ? 'object' : 'objects'} so far`));
@@ -1186,15 +1205,6 @@ function renderSummary(): void {
       seg.append(b);
     }
     if (mode === 'refs') kids.push(el('span', 'cs-muted', 'Sort by'), seg); else kids.push(el('span', 'grow'), el('span', 'cs-muted', 'Sort by'), seg);
-  }
-  if (o) {
-    const f = chip('Fold instances', fold, () => {
-      fold = !fold;
-      try { localStorage.setItem(FOLD_KEY, fold ? 'on' : 'off'); } catch { /* storage blocked */ }
-      void search(true);
-    }, 'Show instances whose code is their template\'s in the template\'s row');
-    f.classList.add('cs-fold');
-    kids.push(f);
   }
   if (mode === 'text') {
     if (!(o && o.matchedObjects > 1)) kids.push(el('span', 'grow'));
@@ -1252,7 +1262,7 @@ function renderResults(): void {
     if (run.hits.length) kids.push(el('div', 'cs-sub-h', stopped ? 'Found so far' : 'Found before it stopped'));
   }
   const o = run.outcome;
-  if (o && (o.more || !o.coverage.complete) && run.hits.length) kids.push(capNote(o));
+  if (o && (o.more || !o.coverage.complete) && run.hits.length) kids.push(...capNote(o));
   if (o && !scope && !includesOrg()) {
     kids.push(el('div', 'cs-quiet cs-orgnote', 'Organisation instances not searched · ',
       btn('cs-link', 'Search the organisation root too', () => setChosen('where', [...filters.where, `root:${ORG}`]), 'Include')));
@@ -1270,6 +1280,15 @@ function renderResults(): void {
   updateSelection();
 }
 
+/** Every row, from the rows already here: no search (capNote offers it up
+ *  to SHOW_ALL_MAX rows). */
+function showAll(): void {
+  if (!run?.outcome) return;
+  run.list.showAll();
+  run.outcome = run.list.outcome;
+  renderAll();
+}
+
 /** The next page of rows, from the rows already here: no search. */
 function showMore(): void {
   if (!run?.outcome) return;
@@ -1278,16 +1297,28 @@ function showMore(): void {
   renderAll();
 }
 
-function capNote(o: CodeSearchOutcome): HTMLElement {
+/** The note above results that are not all shown (one line), and below it,
+ *  on their own row, the chips that narrow the search. "Show all" is offered
+ *  up to SHOW_ALL_MAX rows: the rows are already here (no new search) and
+ *  drawn once; more than that, the window pages and says how to narrow. */
+function capNote(o: CodeSearchOutcome): HTMLElement[] {
   const shown = run!.hits.length;
-  const head = o.more
-    ? `First ${fmt(shown)} of ${fmt(o.rows)} ${fold && o.rows < o.matchedObjects ? 'rows' : 'objects'}.`
-    : `Searched ${fmt(o.coverage.searched)} of ${fmt(o.coverage.total)} objects.`;
-  const tail = o.more ? ' Show more below, or narrow the search.' : o.coverage.pending ? ' The copy is still being made; the results grow as it fills.' : ' Some objects could not be read.';
+  const unit = fold && o.rows < o.matchedObjects ? 'rows' : 'objects';
+  const out: HTMLElement[] = [];
+  if (o.more) {
+    const all = o.rows <= SHOW_ALL_MAX;
+    out.push(attrs(el('div', 'cs-note cap', icon('i-warn'),
+      el('span', 'cs-cap-t', el('b', '', `First ${fmt(shown)} of ${fmt(o.rows)} ${unit}.`), all ? '' : ' Narrow the search to see the rest.'),
+      all ? btn('cs-link cs-showall', `Show all ${fmt(o.rows)} ${unit} (no new search)`, () => showAll(), `Show all ${fmt(o.rows)}`) : ''), { role: 'status' }));
+  } else {
+    const tail = o.coverage.pending ? ' The copy is still being made; the results grow as it fills.' : ' Some objects could not be read.';
+    out.push(attrs(el('div', 'cs-note cap', icon('i-warn'), el('span', 'cs-cap-t', el('b', '', `Searched ${fmt(o.coverage.searched)} of ${fmt(o.coverage.total)} objects.`), tail)), { role: 'status' }));
+  }
   const chips = o.more && mode === 'text' ? kindChips(o) : [];
   for (const c of chips) c.setAttribute('aria-label', c.title);
   if (o.more && mode === 'text' && !opts.wholeWord) chips.push(chip('Whole words only', false, () => setOpt('wholeWord')));
-  return el('div', 'cs-note cap', icon('i-warn'), el('span', '', el('b', '', head), tail), el('span', 'grow'), ...chips);
+  if (chips.length) out.push(attrs(el('div', 'cs-narrow', el('span', 'cs-narrow-l', 'Narrow to'), ...chips), { role: 'group', 'aria-label': 'Narrow the search' }));
+  return out;
 }
 
 /** Chips of the most frequent kinds of code of the results: one click
@@ -1465,13 +1496,16 @@ function contextBlock(h: CodeSearchHit, prop: string, line: number, ranges: Read
     for (let n = from; n <= to; n++) if (!carried.has(n)) { loadFullCode(h, prop); break; }
   }
   const block = el('div', 'cs-code');
+  // With the whole text at hand, a line inside a block comment opened above
+  // the shown lines is coloured as comment too.
+  const inComment = full ? ecCommentStarts(full.slice(0, to)) : [];
   for (let n = from; n <= to; n++) {
     const text = full ? full[n - 1] ?? '' : carried!.get(n);
     if (text == null) { block.append(el('div', 'cl', el('span', 'n', String(n)), el('span', 'cc cs-muted', 'Reading the code…'))); continue; }
     const hot = n === line;
     // The match line shows its marks (computed on the full line).
     const lineRanges = hot && !h.props.find(p => p.prop === prop)?.lines.find(l => l.line === line)?.cut ? ranges : [];
-    block.append(el('div', `cl${hot ? ' hot' : ''}`, el('span', 'n', String(n)), renderLine(text, lineRanges)));
+    block.append(el('div', `cl${hot ? ' hot' : ''}`, el('span', 'n', String(n)), renderLine(text, lineRanges, true, inComment[n - 1] ?? false)));
   }
   const widen = (d: 'above' | 'below') => { contextMore.set(key, { ...more, [d]: more[d] + 12 }); renderResults(); };
   return el('div', 'cs-cx', block, el('div', 'cf',
@@ -1523,7 +1557,7 @@ function noteCopyEnd(prev: CodeIndexStatus | null, s: CodeIndexStatus): void {
   // the window ever saw it run): its result is new.
   if (!prev || prev.environment !== s.environment || copyRunning(s)) return;
   if (s.state !== 'ready' || !s.last || s.stopped || s.problem || s.last.at === prev.last?.at) return;
-  const text = s.last.first ? `The copy is ready: ${plural(s.objects, 'object')} with code.` : `Refreshed. ${lastRefreshText(s.last)}`;
+  const text = s.last.first ? `The copy is ready: ${plural(s.objects, 'object')} with code.` : `Copy updated. ${lastRefreshText(s.last)}`;
   copyNote = { text, until: Date.now() + 8_000 };
 }
 
@@ -1643,7 +1677,50 @@ function searchFraction(p: CodeSearchProgress): number {
   return p.phase === 'scan' ? 0.2 * scan : 0.2 + 0.8 * read;
 }
 
+/** Why a search of the complete copy looked at fewer objects than the copy
+ *  holds (copyFooterText). */
+function copyLeftOut(): CopyLeftOut {
+  if (scope) return null;
+  if (mode === 'text' && (filters.types.length || filters.props.length)) return 'filters';
+  if (!filters.where.length) return null;
+  return isDefaultWhere() && !includesOrg() ? 'organisation' : 'filters';
+}
+
+/** A complete copy, used by this window's searches: the footer is one line
+ *  in Atlas's words (copyFooterText), then Update copy and Copy details
+ *  (Remove copy is inside Copy details). The search's own time and the
+ *  longer coverage sentence are on hover. */
+function copyFooter(st: CodeIndexStatus): Kid[] {
+  const o = run?.searching ? undefined : run?.outcome;
+  const at = st.syncedAt ?? st.builtAt ?? Date.now();
+  const cov = el('span', 'cov cs-copyline', copyFooterText(at, st.objects, o?.coverage.searched, o ? copyLeftOut() : null));
+  if (o) cov.title = coverageText(o.coverage, Date.now(), run?.indexState, o.ms, feedNow);
+  const out: Kid[] = [cov];
+  if (o && scope?.rids) out.push(el('span', 'cov', scopeText(objName(scope.obj), scope.covered)));
+  const notes = [
+    st.notCovered?.length ? `Not searched: ${st.notCovered.join('; ')}.` : '',
+    st.stopped ? 'The last update was stopped; the copy is unchanged.' : '',
+    st.error ? `The last update failed: ${st.error.replace(/\.?\s*$/, '.')} The copy is unchanged.` : '',
+  ].filter(Boolean).join(' ');
+  if (notes) out.push(el('span', 'cov', notes));
+  const sep = () => attrs(el('span', 'sep', '·'), { 'aria-hidden': 'true' });
+  const update = btn('cs-link', 'Ask the server what changed since this copy and read only that', () => { void syncIndex(true, true); }, copyPending === 'sync' ? 'Asking…' : 'Update copy');
+  update.disabled = copyPending === 'sync';
+  const details = btn('cs-link', 'The copy on this computer: where it is kept, what it holds, when it was made; Remove copy', () => { if (instantOpen) copyActions.close(); else openCopyPanel(); }, 'Copy details');
+  details.setAttribute('aria-expanded', String(instantOpen));
+  // The actions keep together, at the right; on a narrow window they take
+  // the next line as a whole (never a line that starts with a dot).
+  out.push(el('span', 'acts', update, sep(), details));
+  return out;
+}
+
 function renderStatus(): void {
+  if (mode !== 'replace' && status && !connection && status.state === 'ready' && status.builtAt && hasCopy(status)
+      && (!run?.outcome || run.outcome.coverage.source === 'index')) {
+    const line = el('div', 'facts one', ...copyFooter(status));
+    statusEl.replaceChildren(line, ...statusKeys());
+    return;
+  }
   const facts: Kid[] = mode === 'replace' ? rep.facts() : [];
   if (run?.searching && run.list.progress) facts.push(el('span', 'cov', progressText(run.list.progress)));
   if (run?.outcome) facts.push(el('span', 'cov', coverageText(run.outcome.coverage, Date.now(), run.indexState, run.outcome.ms, feedNow)));
@@ -1653,7 +1730,7 @@ function renderStatus(): void {
   if (run?.outcome && scope?.rids) facts.push(el('span', 'cov', scopeText(objName(scope.obj), scope.covered)));
   // Without an index, the sentence that explains it belongs to the empty
   // state; once a search ran, the link below carries it as its tooltip.
-  // The Replace tab says only whose copy it works on; Refresh follows below.
+  // The Replace tab says only whose copy it works on; Update copy follows below.
   if (status && mode === 'replace' && (status.state === 'ready' || status.state === 'refreshing') && status.syncedAt) {
     facts.push(el('span', 'idx', `Copy of ${new Date(status.syncedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`));
   } else if (status && !(run && status.state === 'none')) facts.push(el('span', 'idx', indexText(status)));
@@ -1677,20 +1754,22 @@ function renderStatus(): void {
     facts.push(st === 'building' ? btn('cs-link', 'Stop copying (it can be resumed)', () => sendFireForget({ type: 'CODE_INDEX_CANCEL' }), 'Stop')
       : st === 'refreshing' ? btn('cs-link', status.copy ? 'Stop the refresh. The copy stays usable.' : 'Stop copying (it can be resumed)', () => sendFireForget({ type: 'CODE_INDEX_CANCEL' }), 'Stop')
       : st === 'paused' ? go('Resume', 'Continue making the copy', false)
-      : label === 'Refresh' ? go('Refresh', status.copy ? 'Ask the server what changed since this copy and read only that' : 'List every object again and read what changed (paced; asks the server again which properties hold code)', true)
+      : label === 'Update copy' ? go('Update copy', status.copy ? 'Ask the server what changed since this copy and read only that' : 'List every object again and read what changed (paced; asks the server again which properties hold code)', true)
       : go(label, 'Make the copy again', false));
-    // A copy can be removed from the footer: complete (also one of the
-    // older builder), stopped or failed with something stored.
-    if (mode !== 'replace' && !copyRunning(status) && hasCopy(status)) facts.push(btn('cs-link', 'Delete the copy of this server\'s code on this computer', () => { void removeIndex(); }, 'Remove copy'));
+    // Remove copy is inside Copy details (the copy's block), not here.
   }
   const line = el('div', 'facts', ...facts);
   line.title = facts.map(f => (f instanceof HTMLElement && !(f instanceof HTMLButtonElement) ? f.textContent : '')).filter(Boolean).join(' ');
-  // Hint bar from the registry (lib/shortcuts.ts).
+  statusEl.replaceChildren(line, ...statusKeys());
+}
+
+/** The key hints under the footer (from the registry, lib/shortcuts.ts). */
+function statusKeys(): HTMLElement[] {
   const hint = (id: ShortcutId, word = shortcutDef(id).hint ?? '') => el('span', '', ...shortcutLabels(id).flatMap((k, i) => (i ? [' ', kbd(k)] : [kbd(k)])), ` ${word}`);
   const keys = mode === 'replace' ? [] : run?.hits.length
     ? [hint('codesearch.move'), hint('codesearch.context'), hint('codesearch.open'), hint('codesearch.openEditor'), hint('codesearch.again'), hint('codesearch.back')]
     : [hint('codesearch.open', 'search'), hint('codesearch.back', 'clear'), hint('sheet.open', 'all keys')];
-  statusEl.replaceChildren(line, ...(keys.length ? [attrs(el('div', 'keys', ...keys), { 'aria-hidden': 'true' })] : []));
+  return keys.length ? [attrs(el('div', 'keys', ...keys), { 'aria-hidden': 'true' })] : [];
 }
 
 function renderAll(): void {
@@ -1770,7 +1849,7 @@ async function refreshConnection(retry = false): Promise<void> {
   } catch { /* worker asleep: the next message tells */ }
 }
 
-/** The user's Make copy, Refresh or Resume: the worker builds or
+/** The user's Make copy, Update copy or Resume: the worker builds or
  *  refreshes the copy (nothing else starts one). */
 async function syncIndex(force = false, user = force, roots?: string[]): Promise<void> {
   // The press shows at once (Asking…); the answer is the status of the copy
@@ -1840,6 +1919,18 @@ document.addEventListener('click', e => {
   if (openMenu && !(e.target as Element | null)?.closest?.('.cs-menu-wrap')) { closeMenu(); renderQa(); }
 });
 
+// After an extension update the window cannot reach Companion: Reopen loads
+// this page again (the new version) with the text it searched for.
+watchExtensionContext();
+onContextLost(() => {
+  showContextLostBar(document, {
+    reopen: () => {
+      const q = mode === 'text' && query ? `?q=${encodeURIComponent(query)}` : '';
+      location.replace(`${location.pathname}${q}`);
+    },
+  });
+});
+
 renderAll();
 input.focus();
 void refreshConnection();
@@ -1847,3 +1938,7 @@ void refreshConnection();
 // the user asks, never by itself.
 void loadStatus();
 postToParent({ type: 'CREV_FRAME_READY' });
+{
+  const reopened = new URLSearchParams(location.search).get('q');
+  if (reopened) { history.replaceState(null, '', location.pathname); activate({ type: 'codesearch', query: reopened }); }
+}

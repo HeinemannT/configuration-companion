@@ -57,7 +57,9 @@ describe('a copy that was held back', () => {
     }));
     await settle();
     // Resume is right there; the script count no longer holds a copy back.
-    expect(footerLinks().map(b => b.textContent)).toEqual(expect.arrayContaining(['Resume', 'Remove copy', 'Copy details']));
+    expect(footerLinks().map(b => b.textContent)).toEqual(expect.arrayContaining(['Resume', 'Copy details']));
+    // Remove copy is inside Copy details, not in the footer.
+    expect(footerLinks().map(b => b.textContent)).not.toContain('Remove copy');
     expect($('.cs-cp-problem')).toBeNull();
     footerLinks().find(b => b.textContent === 'Copy details')!.click();
     await settle();
@@ -113,7 +115,8 @@ describe('a copy that was held back', () => {
     deliver(status({ state: 'paused', copy: true, objects: 10, progress: { phase: 'reading', read: 1, toRead: 10 } }));
     await settle();
     answer = () => undefined;
-    footerLinks().find(b => b.textContent === 'Remove copy')!.click();
+    if (!$('.cs-cp')) { footerLinks().find(b => b.textContent === 'Copy details')!.click(); await settle(); }
+    button($('.cs-cp'), 'Remove copy')!.click();
     await settle();
     const notice = $('.cs-cp-problem')!;
     expect(notice.getAttribute('data-kind')).toBe('no-answer');
@@ -147,7 +150,7 @@ describe('a refresh and the block', () => {
     await settle();
     deliver(status({ state: 'ready', copy: true, objects: 3, bytes: 90, builtAt: AT, syncedAt: AT + 60_000, last: { changed: 0, removed: 0, ms: 400, posts: 1, at: Date.now(), unchanged: true } }));
     await settle();
-    expect($('.cs-cp-done')?.textContent).toBe('Refreshed. Nothing changed on the server (1 request, 0 s).');
+    expect($('.cs-cp-done')?.textContent).toBe('Copy updated. Nothing changed on the server (1 request, 0 s).');
   });
 
   it('the block: where it is kept, what it holds, when it was made; Remove copy leaves the none state', async () => {
@@ -158,13 +161,12 @@ describe('a refresh and the block', () => {
       others: [{ environment: 'p2@https://bmp.test/W/', profile: 'Steadfast as admin', objects: 900, bytes: 1_000_000, syncedAt: AT, builtAt: AT }],
     }));
     await settle();
-    footerLinks().find(b => b.textContent === 'Copy details')!.click();
-    await settle();
+    if (!$('.cs-cp')) { footerLinks().find(b => b.textContent === 'Copy details')!.click(); await settle(); }
     const block = $('.cs-cp')!;
     const text = block.textContent ?? '';
     expect(text).toMatch(/KeptIn this browser profile on this computer\./);
     expect(text).toMatch(/Holds3,573 objects with code, 4\.3 MB of code text\./);
-    expect(text).toMatch(/Made13 Nov, 14:02\. Last refreshed 13 Nov, 15:02\./);
+    expect(text).toMatch(/Made13 Nov, 14:02\. Last updated 13 Nov, 15:02\./);
     expect(text).toMatch(/Missing2 objects that could not be read\./);
     expect(block.querySelector('details summary')?.textContent).toBe('By place');
     expect(text).toMatch(/a copy of this server for Steadfast as admin \(900 objects, 1\.0 MB/);

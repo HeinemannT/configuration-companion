@@ -19,7 +19,13 @@ import { installCheatSheetKey, toggleCheatSheet, type CheatSheetOptions } from '
 import { closeOverlayKeyBinding, installDirtyGuards, installWindowEscape, OVERLAY_CLOSE_MESSAGE } from '../editor-core/overlay'
 
 // Shared types + context helpers
-import { type FrameActivation, type SaveTarget, type ScriptHistoryEntry, type InspectorMessage, getTypeColor } from '../lib/types'
+import { type EditorNavigationFrom, type FrameActivation, type SaveTarget, type ScriptHistoryEntry, type InspectorMessage, getTypeColor } from '../lib/types'
+import type { RefTarget } from '../lib/code-ref-resolve'
+import { CODE_LINK_PROPS, type CodeRef } from '../lib/code-refs'
+import { contextChipTitle } from './editor-header'
+import { fromLinkParts, fromLinkTitle, frameTitleHint, replacePrompt } from '../lib/editor-windows'
+import { propLabel, typeLabel } from '../lib/object-window-table'
+import { ICON_SPRITE } from '../lib/icon-sprite'
 import { resolveDisplayIdentity } from '../lib/object-identity'
 import { COPY_TOOLTIP, getModifier, resolveCopyText } from '../lib/namespace'
 import type { EcOutputEntry } from '../lib/bmp-types'
@@ -57,7 +63,9 @@ import {
   getSaveTarget,
   hasCodeProperty,
   languageForProperty,
+  computeOverrides,
 } from '../lib/editor-types'
+import { buildPropSwitch, propChoices } from './prop-switch'
 
 // EC-specific extensions
 import { extendedLanguage } from '../editor-core/ec/language'
@@ -90,7 +98,8 @@ import { isConnectionKind } from '../lib/error-kind'
 import { describeFailure } from '../lib/connection-copy'
 import { failureBlock } from '../lib/failure-form'
 import { watchWindowEnvironment } from '../lib/window-environment'
-import { fromParent, postToParent } from '../lib/frame-parent'
+import { fromParent, parentOrigin, postTitleToParent, postToParent } from '../lib/frame-parent'
+import { onContextLost, showContextLostBar, watchExtensionContext } from '../lib/context-lost'
 
 // ── State ────────────────────────────────────────────────────────
 
@@ -103,7 +112,9 @@ type EditorMsg<T extends InspectorMessage['type']> = Extract<InspectorMessage, {
 
 /** Code references: links, card and peek (shared finder and resolve with the
  *  object window). Answers are kept for the editor window's life. "Open"
- *  shows the target in the object window, at that object. */
+ *  (F12, the peek's and the card's button) opens the referenced code in an
+ *  Extended Code window beside this one; the object window is the quieter
+ *  second button. */
 const codeRefs = codeRefLinks({
   io: {
     async resolve(keys) {
@@ -117,11 +128,52 @@ const codeRefs = codeRefLinks({
       return { objects: res.objects, errors: res.errors }
     },
   },
-  open: (target, line) => {
-    const from = ctx?.instance.rid
-    openObject(target.rid, target, { reveal: true, ...(from ? { from: { rid: from, line } } : {}) })
-  },
+  open: (target, line, ref) => openReferencedCode(target, line, ref),
+  // "Open beside": another editor window, beside this one (never this one).
+  openLabel: name => `Open beside: ${name} in the Extended Code editor`,
+  openText: 'Open beside',
+  openObject: (target, line) => openInObjectWindow(target, line),
 })
+
+/** The object window, at the referenced object (revealed under this one). */
+function openInObjectWindow(target: RefTarget, line: number): void {
+  const from = ctx?.instance.rid
+  openObject(target.rid, target, { reveal: true, ...(from ? { from: { rid: from, line } } : {}) })
+}
+
+/** Open the code a reference points to in an Extended Code window: on the
+ *  property the reference names (`t.x.html`), else the one that holds the
+ *  object's code. The page around this window opens it in the other editor
+ *  window (or a second one beside this), never in this one, and the new
+ *  window links back here (`from`). An object without code opens in the
+ *  object window. */
+function openReferencedCode(target: RefTarget, line: number, ref?: CodeRef): void {
+  if (!target.codeProp) { openInObjectWindow(target, line); return }
+  const property = ref?.prop && CODE_LINK_PROPS.has(ref.prop) ? ref.prop : target.codeProp
+  // The scratch window has no object to come back to.
+  const from: Omit<EditorNavigationFrom, 'frame'> | undefined = ctx && !ctx.extended && ctx.instance.rid
+    ? {
+        rid: ctx.instance.rid,
+        name: ctx.instance.name || ctx.instance.businessId || ctx.instance.rid,
+        ...(activeProperty ? { property: activeProperty } : {}),
+        line,
+      }
+    : undefined
+  if (parentOrigin()) {
+    postToParent({ type: 'CREV_EDITOR_OPEN', rid: target.rid, property, ...(from ? { from } : {}) })
+    return
+  }
+  // Not inside a page (no window beside to choose): a plain editor launch.
+  sendFireForget({ type: 'OPEN_EDITOR', rid: target.rid, property })
+}
+
+/** Where this window was opened from (a reference in another editor
+ *  window): drawn as a back link in the header. */
+let navFrom: EditorNavigationFrom | null = null
+
+function goBack(): void {
+  if (navFrom) postToParent({ type: 'CREV_EDITOR_BACK', from: navFrom })
+}
 let commandActorState: CommandActorState = { status: 'checking' }
 
 /** The acting user lives in the window's title bar (server, then user);
@@ -250,6 +302,13 @@ const anyDirty = (): boolean => surface?.isDirty() ?? false
 // ── Init ─────────────────────────────────────────────────────────
 
 const root = document.getElementById('editor-root')!
+// The icons of the reference card and the peeks (type tiles, open, close).
+// Outside the root, which is redrawn.
+{
+  const sprite = document.createElement('div')
+  sprite.innerHTML = ICON_SPRITE
+  if (sprite.firstElementChild) document.body.prepend(sprite.firstElementChild)
+}
 let activeEditorSessionId: string | null = null
 
 async function storeCurrentEditorContext(context: EditorContext, rid: string): Promise<void> {
@@ -272,7 +331,10 @@ async function init() {
     const search = new URLSearchParams(location.search)
     const launchSessionId = search.get('launch')
     const editorSessionId = search.get('session')
-    const perRidKey = rid && !launchSessionId && !editorSessionId ? `crev_editor_ctx_${rid}` : null
+    // Reopened after an extension update (reopenEditor): the session storage
+    // that held the context is gone, so it is read again for the object.
+    const reopen = search.has('reopen') && rid && rid !== 'extended' ? search : null
+    const perRidKey = rid && !launchSessionId && !editorSessionId && !reopen ? `crev_editor_ctx_${rid}` : null
     const launchContext = launchSessionId && rid
       ? adoptEditorLaunchContext(launchSessionId, rid)
       : null
@@ -282,7 +344,9 @@ async function init() {
     const keys = ['crev_editor_output_height', 'crev_editor_decode', 'crev_editor_wrap', 'crev_editor_table']
     const result = await chrome.storage.local.get(keys)
     const perRid = perRidKey ? await chrome.storage.session.get(perRidKey) : {}
-    ctx = launchContext
+    ctx = reopen
+      ? await readEditorContextAgain(rid, reopen)
+      : launchContext
       ? await launchContext
       : restoredContext ? await restoredContext
       : perRidKey ? (perRid[perRidKey] as EditorContext | null) : null
@@ -386,9 +450,21 @@ async function init() {
  * active, which is both faster and safer than navigating the frame again. */
 function activateFrameIntent(activation: FrameActivation): void {
   if (!ctx || ctx.extended || activation.type !== 'editor' || activation.rid !== ctx.instance.rid) return
+  if (activation.from && activation.from.rid !== ctx.instance.rid) {
+    navFrom = activation.from
+    renderShell()
+  }
   const property = activation.property
   if (!property) {
     surface?.focus()
+    return
+  }
+  // Already on that property (a back link, a second navigation to it): keep
+  // the text as it is (its open peeks too) and only move the caret.
+  if (property === activeProperty && Object.prototype.hasOwnProperty.call(getActiveCode(ctx), property)) {
+    if (activation.scrollToLine || activation.scrollToText) surface?.jumpTo(activation.scrollToLine ?? 1, activation.scrollToText)
+    else surface?.focus()
+    if (activation.proposal) void proposeFromOutside(activation.proposal)
     return
   }
 
@@ -483,6 +559,39 @@ async function retryEditorContext(reconnect: boolean): Promise<void> {
   }
 }
 
+/** The context of an editor reopened after an extension update, at the
+ *  property and line it showed. */
+async function readEditorContextAgain(rid: string, params: URLSearchParams): Promise<EditorContext | null> {
+  const property = params.get('property') || undefined
+  const line = Number(params.get('line'))
+  const msg = await sendRequestBounded({ type: 'FETCH_EDITOR_CONTEXT', rid, ...(property ? { property } : {}) }, { timeoutMs: 20_000 })
+  if (msg.type !== 'EDITOR_CONTEXT_DATA') return null
+  const context = msg.context
+  if (Number.isInteger(line) && line > 0) context.scrollToLine = line
+  await storeCurrentEditorContext(context, rid)
+  history.replaceState(null, '', `?${property ? `property=${encodeURIComponent(property)}` : ''}#${encodeURIComponent(rid)}`)
+  return context
+}
+
+/** After an extension update the window cannot reach Companion any more:
+ *  load this page again (the new version) on the same object, property and
+ *  line. The scratch window has nothing to reload from. */
+function reopenEditor(): void {
+  if (!ctx || ctx.extended) return
+  const view = surface?.view
+  const line = view ? view.state.doc.lineAt(view.state.selection.main.head).number : 0
+  const q = new URLSearchParams({ reopen: '1', ...(activeProperty ? { property: activeProperty } : {}), ...(line ? { line: String(line) } : {}) })
+  location.replace(`${location.pathname}?${q.toString()}#${encodeURIComponent(ctx.instance.rid)}`)
+}
+
+watchExtensionContext()
+onContextLost(() => {
+  showContextLostBar(document, {
+    ...(ctx && !ctx.extended ? { reopen: reopenEditor } : {}),
+    unsaved: () => (anyDirty() ? surface?.getDoc() ?? null : null),
+  })
+})
+
 // ── Window title ────────────────────────────────────────────────
 
 function updateWindowTitle() {
@@ -493,7 +602,10 @@ function updateWindowTitle() {
     return
   }
   const identity = getActiveIdentity(ctx)
-  document.title = `${identity.type || 'Object'} \u00b7 ${formatLabel(identity, 'full')}`
+  const name = identity.name || identity.businessId || identity.rid
+  document.title = `${name} \u00b7 Editor`
+  // The page's title bar: "<name> · Editor", the type and IDs on hover.
+  postTitleToParent(`${name} \u00b7 Editor`, frameTitleHint({ type: typeLabel(identity.type), businessId: identity.businessId, rid: identity.rid }))
 }
 
 // ── Help reference ──────────────────────────────────────────────
@@ -568,6 +680,27 @@ function renderShell() {
     // NOT the widget being edited. It uses the shared object contract so the
     // context can be inspected instead of being a bespoke text-only marker.
     const exec = ctx.executionContext
+    const execChip = exec
+      ? objectChip(exec, {
+          environment: ctx.environment,
+          size: 'xs',
+          className: 'editor-id-context',
+          annotation: 'context',
+          onActivate: () => openObject(exec.rid, exec),
+        })
+      : null
+    // "context" explained: the object the code runs for (`this`).
+    if (execChip && exec) execChip.title = contextChipTitle(exec)
+    // Which code property is open, and the way to the others ("Expression ▾").
+    const propNote = activeProperty
+      ? buildPropSwitch(activeProperty, propChoices(identity.type, getActiveCode(ctx), {
+          unsaved: p => !!surface?.isDirty(slotKey(ctx!.saveTarget, p)),
+          overrides: ctx.overrides,
+        }), p => { void switchProperty(p) })
+      : false
+    // Opened from a reference in another editor window: the way back, right
+    // after the name it belongs with.
+    const back = navFrom ? fromLinkParts(navFrom) : null
     headerChildren.push(
       wireBadgeCopy(typeBadge(identity.type, { size: 'xs' }), () => bid),
       // Identity name doubles as a "show me in BMP" link: clicking
@@ -578,16 +711,18 @@ function renderShell() {
         title: `${identity.name ?? '(unnamed)'}. Click to navigate the BMP tab to this object`,
         'data-action': 'goto-bmp',
       }, identity.name || '(unnamed)'),
-      h('span', { class: 'editor-id-bid' }, bid),
-      exec
-        ? objectChip(exec, {
-            environment: ctx.environment,
-            size: 'xs',
-            className: 'editor-id-context',
-            annotation: 'context',
-            onActivate: () => openObject(exec.rid, exec),
-          })
+      navFrom && back
+        ? h('button', {
+            class: 'editor-from',
+            type: 'button',
+            title: fromLinkTitle(navFrom),
+            'aria-label': fromLinkTitle(navFrom),
+            onClick: goBack,
+          }, '← ', h('span', { class: 'editor-from-name' }, back.name), back.line ? h('span', { class: 'editor-from-line' }, back.line) : null)
         : false,
+      h('span', { class: 'editor-id-bid', title: bid }, bid),
+      propNote,
+      execChip ?? false,
     )
   }
 
@@ -626,8 +761,8 @@ function renderShell() {
   )
   paintCommandActor(actorSlot)
 
-  // Property tabs (tablist with underline indicator)
-  const propTabs = (!isExtended && propKeys.length > 1)
+  // The property is chosen in the header (prop-switch.ts); no tab strip.
+  const propTabs = (false as boolean) && propKeys.length > 1
     ? h('div', { class: 'editor-prop-tabs', role: 'tablist', 'aria-label': 'Property' },
         ...propKeys.map(key =>
           h('button', {
@@ -1084,6 +1219,54 @@ function aiContextSource(): AiContextSource | null {
  *  provider key is configured. Last-writer-wins when several editors are open
  *  Within one browser tab, the most recently opened or switched editor owns
  *  the chip. The service worker keeps different tabs/windows isolated. */
+/** Open another code property of this object in this window. A property
+ *  the launch did not read is read now (the same text-only read as the
+ *  launch) and added; the others keep their text, saved or not. */
+async function switchProperty(prop: string): Promise<void> {
+  if (!ctx || ctx.extended || prop === activeProperty) return
+  if (!hasCodeProperty(getActiveCode(ctx), prop)) {
+    let fresh: EditorContext | undefined
+    try {
+      const msg = await sendRequestBounded({ type: 'FETCH_EDITOR_CONTEXT', rid: ctx.instance.rid, property: prop, ...(ctx.instance.type ? { objectType: ctx.instance.type } : {}) }, { timeoutMs: 20_000 })
+      if (msg.type === 'EDITOR_CONTEXT_DATA' && !msg.context.loadError) fresh = msg.context
+    } catch {
+      // Unread: the status line says so below.
+    }
+    if (!ctx || ctx.extended) return
+    if (!fresh) { flashEditorStatus(`${propLabel(prop)} could not be read. Try again.`); return }
+    const slots: CodeSlot[] = []
+    const addProp = (p: string, target: SaveTarget, map: Record<string, string>, value: string | undefined) => {
+      map[p] = value ?? ''
+      slots.push({ key: slotKey(target, p), lang: langFor(p, false), code: map[p] })
+    }
+    // Every property this read covered (the type's code properties): the
+    // switcher can mark them all now. Ones already here keep their text.
+    for (const p of new Set([prop, ...Object.keys(fresh.instanceCode)])) {
+      if (!hasCodeProperty(ctx.instanceCode, p)) addProp(p, 'instance', ctx.instanceCode, fresh.instanceCode[p])
+    }
+    if (ctx.template) {
+      for (const p of new Set([prop, ...Object.keys(fresh.templateCode)])) {
+        if (!hasCodeProperty(ctx.templateCode, p)) addProp(p, 'template', ctx.templateCode, fresh.templateCode[p])
+      }
+    }
+    if (ctx.template) ctx.overrides = computeOverrides(ctx.instanceCode, ctx.templateCode)
+    surface?.setSlots(slots)
+  }
+  // The slot the window edits it in (its save target's key; without a
+  // template that key still names the target): made when it is missing, or
+  // the view would stay on the previous property's text.
+  const key = slotKey(ctx.saveTarget, prop)
+  if (surface && surface.loadedFor(key) === undefined) {
+    surface.setSlots([{ key, lang: langFor(prop, false), code: getActiveCode(ctx)[prop] ?? '' }])
+  }
+  activeProperty = prop
+  previewDone = false
+  updateWindowTitle()
+  renderShell()
+  surface?.activate(activeKey())
+  broadcastEditorContext()
+}
+
 function broadcastEditorContext(): void {
   if (!aiConfigured) return
   sendFireForget({ type: 'AI_EDITOR_CONTEXT_UPDATE', source: aiContextSource() })
@@ -1257,7 +1440,9 @@ function buildActionRow(): HTMLElement {
       title: isDirty ? 'Revert to the saved BMP value (discards your edits)' : 'Nothing to discard',
       onClick: doDiscard,
     }, ' Discard'),
-    h('div', { class: 'editor-actions-spacer code-action-spacer' }),
+    // Status and tools: one group, right-aligned; it wraps to a second row
+    // as a whole when the window is narrow (editor.css).
+    h('div', { class: 'editor-actions-tools' },
     createEditorStatus(),
     // Editor-meta utilities — AI, wrap, EC reference, help — far right,
     // separated from the action verbs. The AI button only exists when a
@@ -1298,6 +1483,7 @@ function buildActionRow(): HTMLElement {
       'aria-haspopup': 'dialog',
       onClick: () => toggleCheatSheet(editorSheet()),
     }, '?'),
+    ),
   )
 }
 
@@ -2353,6 +2539,13 @@ function wireDragHandle() {
   })
 }
 
+/** The script this window shows, as its header names it. */
+function scriptName(): string {
+  if (!ctx) return 'this script'
+  const identity = ctx.extended ? ctx.instance : getActiveIdentity(ctx)
+  return identity.name || identity.businessId || identity.rid || 'this script'
+}
+
 // ── Overlay close-request handshake ─────────────────────────────
 // Guards both exits an overlay editor has: the host close-request (in-app
 // confirm) and host-page navigation (the iframe dies with the page, so the
@@ -2360,6 +2553,9 @@ function wireDragHandle() {
 installDirtyGuards({
   isDirty: anyDirty,
   bodyText: 'Closing the editor loses the unsaved changes. Nothing has been written to BMP.',
+  // This window is reused for another script (a reference opened from the
+  // other editor window): the prompt names the script whose change is lost.
+  replace: () => replacePrompt(scriptName()),
   onClose: () => activeEditorSessionId
     ? releaseEditorSessionContext(activeEditorSessionId)
     : undefined,

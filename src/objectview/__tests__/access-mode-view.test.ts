@@ -122,7 +122,7 @@ describe('access mode in the object window', () => {
     controller.edit(VIEW, 'name', 'Renamed', 'Update date');
     btn(root).click();
     await tick();
-    expect(root.querySelector('.ow-bar-long')?.textContent).toBe('1 unsaved change');
+    expect(root.querySelector('.ow-bar-long')?.textContent).toBe('1 change');
     btn(root).click();
     await tick();
     expect(root.querySelector('.ow-ac')).toBeNull();

@@ -15,6 +15,7 @@ import { getCtx, type SwContext } from '../sw-context';
 import type { BmpClient } from '../bmp-client';
 import type { ToolCall, ToolResult } from '../ai/tools';
 import { toolResultWithObjects, truncateToolResult } from '../ai/tools';
+import { previewLogData, readCodePage } from '../ai/code-paging';
 import { TOOL_NAMES, validateToolInput } from '../ai/tool-contracts';
 import type { AiToolName, ToolDataMap, ToolStructuredContent } from '../ai/tool-results';
 import { toolFailure, toolSuccess } from '../ai/tool-results';
@@ -79,18 +80,30 @@ function ensureStructuredResult(tool: string, result: ToolResult): ToolResult {
   return { ...result, structuredContent: toolFailure(tool, result.content) };
 }
 
+/** What the tools of one chat turn share: the stored sources read_code has
+ *  read, per object and property, so every page of a source comes from one
+ *  read (the pages cannot mix two versions within a turn). */
+export interface AiToolTurn {
+  codeSources: Map<string, Promise<string>>;
+}
+
+export function createAiToolTurn(): AiToolTurn {
+  return { codeSources: new Map() };
+}
+
 type AiToolHandler = (
   client: BmpClient,
   input: Record<string, unknown>,
   signal?: AbortSignal,
   envelope?: AiContextEnvelope,
+  turn?: AiToolTurn,
 ) => Promise<ToolResult>;
 
 /** Production BMP adapter for the complete tool contract. */
 const AI_TOOL_HANDLERS: Record<AiToolName, AiToolHandler> = {
   query_context: (client, input, signal, envelope) => queryContext(client, input, envelope, signal),
   read_object: (client, input, signal) => readObject(client, input, signal),
-  read_code: (client, input) => readCode(client, input),
+  read_code: (client, input, _signal, _envelope, turn) => readCode(client, input, turn),
   read_type: (client, input, signal) => readType(client, input, signal),
   search_objects: (client, input, signal) => searchObjects(client, input, signal),
   code_search: (_client, input) => codeSearch(input),
@@ -104,6 +117,7 @@ export async function executeAiTool(
   signal?: AbortSignal,
   envelope?: AiContextEnvelope,
   ctx: SwContext = getCtx(),
+  turn?: AiToolTurn,
 ): Promise<ToolResult> {
   if (!TOOL_NAMES.has(call.name)) return ensureStructuredResult(call.name, err(`Unknown tool: ${call.name}`));
   if (!ctx.client) return ensureStructuredResult(call.name, err('Not connected to a BMP server. Ask the user to connect first.'));
@@ -113,7 +127,7 @@ export async function executeAiTool(
   try {
     const result = call.name === 'code_search'
       ? await codeSearch(call.input, ctx)
-      : await AI_TOOL_HANDLERS[call.name as AiToolName](ctx.client, call.input, signal, envelope);
+      : await AI_TOOL_HANDLERS[call.name as AiToolName](ctx.client, call.input, signal, envelope, turn);
     return ensureStructuredResult(call.name, result);
   } catch (e) {
     log.swallow(`ai-tool:${call.name}`, e);
@@ -473,7 +487,7 @@ async function readObject(client: BmpClient, input: Record<string, unknown>, sig
         lines.push(code);
         lines.push('```');
       } else {
-        lines.push(`  ${name}: ${code.length} chars (large — not inlined)`);
+        lines.push(`  ${name}: ${code.length} chars (not inlined; read it with read_code)`);
       }
     }
   }
@@ -507,33 +521,55 @@ async function readObject(client: BmpClient, input: Record<string, unknown>, sig
 
 // ── read_code ───────────────────────────────────────────────────
 
-async function readCode(client: BmpClient, input: Record<string, unknown>): Promise<ToolResult> {
+/** read_code accepts `offset` as an integer; models sometimes send digits as a
+ * string, which is accepted too. */
+function offsetArgument(value: unknown): number | null {
+  if (value === undefined) return 0;
+  if (typeof value === 'number') return Number.isInteger(value) && value >= 0 ? value : null;
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number(value.trim());
+  return null;
+}
+
+/** The stored source of one code property. Read with the vetted code read
+ *  (fetchCodeViaEc → buildCodeReadEc): the property is named only inside
+ *  `output(…)`, which returns the stored text and does not run it
+ *  (ec-code-safety.ts). Once per turn and object/property when a turn is given. */
+function storedSource(client: BmpClient, rid: string, property: string, turn?: AiToolTurn): Promise<string> {
+  const read = () => client.fetchCodeViaEc(rid, [property]).then(values => values[property] ?? '');
+  if (!turn) return read();
+  const key = `${rid}\u0000${property}`;
+  let source = turn.codeSources.get(key);
+  if (!source) {
+    source = read();
+    turn.codeSources.set(key, source);
+    // A failed read is not kept: the next call reads again.
+    source.catch(() => { if (turn.codeSources.get(key) === source) turn.codeSources.delete(key); });
+  }
+  return source;
+}
+
+async function readCode(client: BmpClient, input: Record<string, unknown>, turn?: AiToolTurn): Promise<ToolResult> {
   const ref = typeof input.ref === 'string' ? input.ref.trim() : '';
   const property = typeof input.property === 'string' ? input.property.trim() : '';
   if (!ref) return err('read_code needs a "ref" (prefer a numeric rid returned by another tool).');
   if (!property) return err('read_code needs a code "property", such as "expression", "html" or "javascript".');
+  const offset = offsetArgument(input.offset);
+  if (offset === null) return err('read_code "offset" must be a whole number of 0 or more.');
   let safeProperty: string;
   try { safeProperty = validateEcIdentifier(property); }
   catch (e) { return err(errorMessage(e)); }
   const refType = input.refType === 'rid' || input.refType === 'businessId' ? input.refType : undefined;
   const rid = await resolveToolRef(client, ref, refType);
   if (!rid) return err(`No object found for "${ref}".`);
-  const values = await client.fetchCodeViaEc(rid, [safeProperty]);
-  const code = values[safeProperty] ?? '';
+  const expectedHash = typeof input.sourceHash === 'string' && input.sourceHash.trim() ? input.sourceHash.trim() : undefined;
+  const code = await storedSource(client, rid, safeProperty, turn);
   const language = safeProperty === 'html' ? 'html' : safeProperty === 'css' ? 'css' : safeProperty === 'javascript' ? 'javascript' : 'extended';
-  const modelCodeLimit = 7_000;
-  const modelCode = code.slice(0, modelCodeLimit);
+  const page = readCodePage({ objectRid: rid, property: safeProperty, language, source: code, offset, ...(expectedHash ? { expectedHash } : {}) });
+  if ('error' in page) return err(page.error);
   const objects: ObjectReference[] = [{ rid }];
   return ok(
-    `Code: rid=${rid} property=${safeProperty} (${code.length} chars)\n\`\`\`${language}\n${code}\n\`\`\``,
-    toolSuccess('read_code', {
-      objectRid: rid,
-      property: safeProperty,
-      language,
-      code: modelCode,
-      charCount: code.length,
-      complete: modelCode.length === code.length,
-    }),
+    `Code: rid=${rid} property=${safeProperty} (${code.length} chars)\n\`\`\`${language}\n${page.code}\n\`\`\``,
+    toolSuccess('read_code', page),
     objects,
   );
 }
@@ -939,11 +975,5 @@ async function previewEc(client: BmpClient, input: Record<string, unknown>, sign
   }
   const body = res.log ?? '(no output)';
   const warn = res.hasWarning ? '\n(warnings present)' : '';
-  const modelLog = body.slice(0, 7_000);
-  return ok(`EC preview OK:\n${body}${warn}`, toolSuccess('preview_ec', {
-    ok: true,
-    log: modelLog,
-    hasWarning: !!res.hasWarning,
-    complete: modelLog.length === body.length,
-  }));
+  return ok(`EC preview OK:\n${body}${warn}`, toolSuccess('preview_ec', previewLogData(body, !!res.hasWarning)));
 }

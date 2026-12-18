@@ -28,12 +28,16 @@ import type { RefResolution } from '../../lib/code-ref-resolve';
 import type { AttachedRow } from '../../lib/object-structure';
 import { baseText, editability, templateRidOf, WindowDraft, type CustomEntry } from './draft';
 import {
-  customModels, encodeCustomValue, isEditKind, isReferenceKind, ownValue, REASON_TEXT, referenceRids, referenceValue, storedValue,
+  ABSENT, customModels, encodeCustomValue, isEditKind, isReferenceKind, ownValue, REASON_TEXT, referenceRids, referenceValue, storedValue,
   type AllowedObjects, type Editability, type ListItem, type PropertyModel, type ReferenceKind, type TypePropertySchema,
 } from '../../lib/property-schema';
-import { customValueText } from './prop-sections';
+import { customValueText, NOT_SET } from './prop-sections';
+import { builtinField, classifyBuiltin, inMask } from '../../lib/builtin-properties';
+import { enumLabel, fieldLabel } from '../../lib/property-labels';
+import { formatCalendarDate } from '../../lib/calendar-date';
+import { richTextLoss, richTextPlain } from '../../lib/rich-text';
 import { buildConflict, buildReview, type ConflictChoice, type ConflictContent, type ReviewContent, type ReviewDetail } from './review';
-import { allowedKey, outsideAllowed, referenceDiff, referenceText, refName, type AllowedObjectsState, type RefName } from './reference-edit';
+import { ALLOWED_MISSES_STORED, allowedKey, CHOICES_UNREAD, allowedMissesStored, outsideAllowed, referenceDiff, referenceText, refName, type AllowedObjectsState, type RefName } from './reference-edit';
 import {
   checkAgainstRead, customStored, planSave, readBackEquals, runSave,
   type ObjectCheck, type ObjectResult, type SaveOutcome, type SavePort, type SaveStep,
@@ -92,6 +96,9 @@ export interface ObjectWindowSource {
   /** The objects reference property `definition` of type `type` allows for
    *  object `rid` (FETCH_ALLOWED_OBJECTS). Rejects on failure. */
   allowedObjects?(rid: string, definition: string, type: string): Promise<AllowedObjects>;
+  /** Read the server's property labels again, or remove the stored copy
+   *  (PROPERTY_LABELS). Resolves to why it failed, undefined when done. */
+  propertyLabels?(action: 'refresh' | 'remove'): Promise<string | undefined>;
   /** Full reads through the object window read path (template, re-read after save). */
   readObjects(rids: string[]): Promise<{ objects: Record<string, FullObject>; errors: Record<string, string> }>;
   /** Run one write on its existing route. `label` names the object for the
@@ -209,6 +216,7 @@ export interface ReferenceRowState {
 
 /** Why a reference value cannot be staged before its allowed objects are read. */
 export const ALLOWED_NOT_LOADED = 'The objects this property allows are not loaded yet.';
+
 
 /** Roles whose targets the pane names (relations + audit rows). */
 const NAMED_AUDIT_ROLES = new Set(['createdBy', 'lastModifiedBy']);
@@ -579,10 +587,11 @@ export class ObjectWindowController {
   nodeSelected(obj: FullObject | null): void {
     if (obj?.lite) { this.loadFull(obj.rid); return; }
     if (obj) this.loadChoices(obj);
-    if (obj && isDataObject(obj)) this.ensureSchema(obj.type);
+    // Every object: the property mask is drawn from its type's schema.
+    if (obj?.type) this.ensureSchema(obj.type);
   }
 
-  /** Load the property schema of `type` once (data objects). */
+  /** Load the property schema of `type` once. */
   ensureSchema(type: string): void {
     const load = this.source.propertySchema;
     if (!load || !type || this.schemas[type]) return;
@@ -594,11 +603,35 @@ export class ObjectWindowController {
     }).finally(() => this.refresh());
   }
 
-  /** The schema model of custom property `prop` of `obj`, if loaded. */
+  /** The schema model of property `prop` of `obj`, if loaded: a custom
+   *  property by its definition RID, or a built-in property of the mask by
+   *  its name (Configuration Studio's rule, builtin-properties.ts). */
   private customModel(obj: FullObject, prop: string): { model: PropertyModel; schema: TypePropertySchema } | null {
     const schema = ownValue(this.schemas, obj.type)?.schema;
-    const model = schema ? customModels(schema).find(m => m.key === prop) : undefined;
-    return schema && model ? { model, schema } : null;
+    if (!schema) return null;
+    if (isCustomKey(prop)) {
+      const model = customModels(schema).find(m => m.key === prop);
+      return model ? { model, schema } : null;
+    }
+    const field = builtinField(schema, prop);
+    if (!field || !inMask(field)) return null;
+    return { model: { ...classifyBuiltin(field, schema), label: fieldLabel(field, schema.labels).text }, schema };
+  }
+
+  /** Read the stored property labels of this server again (`refresh`) or
+   *  drop them (`remove`); the schemas are then read again for their texts. */
+  async propertyLabels(action: 'refresh' | 'remove'): Promise<string | undefined> {
+    const run = this.source.propertyLabels;
+    if (!run) return 'Not available here.';
+    let error: string | undefined;
+    try { error = await run(action); } catch (e) { error = e instanceof Error ? e.message : String(e); }
+    if (!error) {
+      const types = Object.keys(this.schemas);
+      this.schemas = {};
+      for (const t of types) this.ensureSchema(t);
+    }
+    this.refresh();
+    return error;
   }
 
   /** Tree rows carry only their facts (object-row-facts.ts): a node is read
@@ -730,10 +763,20 @@ export class ObjectWindowController {
     if (this.saving) return;
     const obj = this.objects()[rid];
     // Guard: only properties the read returned and the policy allows.
-    if (!obj || !editability(obj, prop)) return;
+    if (!obj || !(editability(obj, prop) || this.maskCode(rid, prop))) return;
     this.draft.set(rid, prop, value, base);
     this.saveNote = undefined;
     this.refresh();
+  }
+
+  /** Whether `prop` of `rid` is a code property the property mask edits:
+   *  in the read as code, and an editable code field of the type's schema
+   *  (saved on the code route like the table's code blocks). */
+  maskCode(rid: string, prop: string): boolean {
+    const obj = this.objects()[rid];
+    if (!obj || obj.props[prop]?.kind !== 'code' || isCustomKey(prop)) return false;
+    const found = this.customModel(obj, prop);
+    return !!found && found.model.kind === 'code' && found.model.editability.ok;
   }
 
   /** Stage a custom property value. Only an editable custom property of the
@@ -748,7 +791,8 @@ export class ObjectWindowController {
     if (!obj || !found) return 'The property schema is not loaded.';
     const { model, schema } = found;
     if (!model.editability.ok) return model.editability.text;
-    if (!isEditKind(model.kind)) return 'This property is not editable in the object window.';
+    // Code is staged on its own route (edit(), SAVE_PROPERTY).
+    if (!isEditKind(model.kind) || model.kind === 'code') return 'This property is not editable in the object window.';
     const kind = model.kind;
     let items: Set<string> | undefined;
     if (kind === 'listItem') items = new Set((ownValue(schema.listItems, prop) ?? []).map(i => i.rid));
@@ -758,6 +802,7 @@ export class ObjectWindowController {
       const allowed = ownValue(this.allowed, allowedKey(rid, prop));
       if (allowed?.phase === 'done' && allowed.tooMany) return REASON_TEXT['list-too-long'];
       if (allowed?.phase !== 'done') return ALLOWED_NOT_LOADED;
+      if (allowedMissesStored(allowed, storedValue(obj, prop, kind))) return ALLOWED_MISSES_STORED;
       items = new Set(allowed.items.map(i => i.rid));
       // A list keeps what it holds: only added objects must be allowed.
       if (kind === 'referenceList') for (const r of referenceRids(storedValue(obj, prop, kind))) items.add(r);
@@ -837,13 +882,14 @@ export class ObjectWindowController {
     let editability: Editability = model.editability;
     if (editability.ok) {
       if (allowed?.phase === 'done' && allowed.tooMany) editability = { ok: false, reason: 'list-too-long', text: REASON_TEXT['list-too-long'] };
-      else if (allowed?.phase === 'error') editability = { ok: false, reason: 'unread-definition', text: allowed.error };
+      else if (allowed?.phase === 'error') editability = { ok: false, reason: 'unread-definition', text: CHOICES_UNREAD };
       else if (allowed?.phase !== 'done') editability = { ok: false, reason: 'unread-definition', text: ALLOWED_NOT_LOADED };
+      else if (allowedMissesStored(allowed, stored)) editability = { ok: false, reason: 'by-type', text: ALLOWED_MISSES_STORED };
     }
     return {
       kind, model, editability, ...(allowed ? { allowed } : {}), value, stored,
       selected: referenceRids(value).map(r => refName(r, items, this.summaries)),
-      outside: outsideAllowed(value, allowed),
+      outside: allowedMissesStored(allowed, stored) ? [] : outsideAllowed(value, allowed),
       mayBeEmpty: model.allowBlank === true,
       dated: model.dated === true,
     };
@@ -873,6 +919,11 @@ export class ObjectWindowController {
     const found = obj ? this.customModel(obj, prop) : null;
     const kind = found?.model.kind ?? 'text';
     if (isReferenceKind(kind)) return referenceText(value, this.refItems(rid, prop), this.summaries);
+    if (value !== ABSENT && found) {
+      if (kind === 'enum') return enumLabel(builtinField(found.schema, prop)?.type ?? '', value, found.schema.labels);
+      if (kind === 'date') return formatCalendarDate(value);
+      if (kind === 'rich') return richTextPlain(value) || NOT_SET;
+    }
     return customValueText(value, kind, { items: ownValue(found?.schema.listItems, prop), summaries: this.summaries, quoteEdges: true });
   }
 
@@ -882,7 +933,12 @@ export class ObjectWindowController {
     const e = this.draft.get(rid, prop);
     const obj = objects[rid];
     const model = e?.kind === 'custom' && obj ? this.customModel(obj, prop)?.model : undefined;
-    if (!e || e.kind !== 'custom' || !model || !isReferenceKind(model.kind)) return undefined;
+    if (!e || e.kind !== 'custom' || !model) return undefined;
+    if (model.kind === 'rich') {
+      const loss = e.base === ABSENT ? [] : richTextLoss(e.base);
+      return loss.length ? { loss } : undefined;
+    }
+    if (!isReferenceKind(model.kind)) return undefined;
     return {
       ...(model.kind === 'referenceList' ? { refs: referenceDiff(e.base, e.value, this.refItems(rid, prop), this.summaries) } : {}),
       ...(model.dated ? { dated: true } : {}),
@@ -931,16 +987,23 @@ export class ObjectWindowController {
       const where = rid === tpl ? ' · template' : tpl && rid === root?.rid ? ' · this instance' : '';
       return { rid, name: o?.name || o?.businessId || '', kind: `${kind}${where}` };
     };
-    const label = (rid: string, prop: string) => {
-      const custom = isCustomKey(prop) && objects[rid] ? this.customModel(objects[rid], prop)?.model : undefined;
-      if (custom) return `${custom.label} (${custom.accessor})`;
-      return EXPRESSIONS[prop]?.label ?? propLabel(objects[rid] ?? { type: '' }, prop, this.labels);
+    const isStaged = (rid: string, prop: string) => this.draft.get(rid, prop)?.kind === 'custom';
+    // The mask's label (Configuration Studio's), its technical name beside it.
+    const maskModel = (rid: string, prop: string) => (objects[rid] ? this.customModel(objects[rid], prop)?.model : undefined);
+    const label = (rid: string, prop: string) => maskModel(rid, prop)?.label
+      ?? EXPRESSIONS[prop]?.label ?? propLabel(objects[rid] ?? { type: '' }, prop, this.labels);
+    const accessor = (rid: string, prop: string) => maskModel(rid, prop)?.accessor ?? (isCustomKey(prop) ? undefined : prop);
+    // In a sentence (held back, not stored as sent): a staged property says
+    // its technical name too, the review dialog sets it apart.
+    const named = (rid: string, prop: string) => {
+      const model = (isCustomKey(prop) || isStaged(rid, prop)) ? maskModel(rid, prop) : undefined;
+      return model ? `${model.label} (${model.accessor})` : label(rid, prop);
     };
     const isCode = (rid: string, prop: string) => objects[rid]?.props[prop]?.kind === 'code';
     const display = (rid: string, prop: string, value: string) => (isFileLinkProp(prop) ? this.fileText(value)
-      : isCustomKey(prop) && this.draft.get(rid, prop)?.kind === 'custom' ? this.customText(rid, prop, value, objects) : undefined);
+      : isStaged(rid, prop) ? this.customText(rid, prop, value, objects) : undefined);
     const review = buildReview(items, describe, label, isCode, display, (rid, prop) => this.draft.propErrorFor(rid, prop),
-      (rid, prop) => (isCustomKey(prop) ? this.reviewDetail(rid, prop, objects) : undefined));
+      (rid, prop) => (isStaged(rid, prop) ? this.reviewDetail(rid, prop, objects) : undefined), accessor);
     if (this.options.confirmSave && !(await this.options.confirmSave(review))) return;
 
     // A list item or a referenced object is sized with its business ID (its
@@ -951,7 +1014,7 @@ export class ObjectWindowController {
       const list = o ? ownValue(ownValue(this.schemas, o.type)?.schema?.listItems, definition) : undefined;
       return (list ?? this.refItems(rid, definition))?.find(i => i.rid === item)?.id;
     };
-    const plans = planSave(items, objects, { itemId });
+    const plans = planSave(items, objects, { itemId, maskCode: (rid, prop) => this.maskCode(rid, prop) });
     this.saving = true;
     this.refresh();
     const port: SavePort = {
@@ -975,7 +1038,7 @@ export class ObjectWindowController {
           ...(r.held!.state === 'changed' ? { changes: r.held!.changes } : {}),
           ...(r.held!.state === 'unreadable' ? { checkError: r.held!.error } : {}),
         })),
-        savedObjects, label, isCode,
+        savedObjects, named, isCode,
         (rid, prop) => { const e = this.draft.get(rid, prop); return e?.kind === 'value' || e?.kind === 'custom' ? e.value : undefined; },
         display,
       );
@@ -1026,10 +1089,10 @@ export class ObjectWindowController {
       }
     }
     // The change record: what was sent, with the opened value.
-    const sent = changeInputs(results, fresh, objects, label,
+    const sent = changeInputs(results, fresh, objects, named,
       (rid, prop, entry, value) => (entry.kind === 'custom' ? this.customText(rid, prop, value, objects) : isFileLinkProp(prop) ? this.fileText(value) : value));
     if (sent.length) this.source.recordChanges?.(sent);
-    this.saveNote = this.settle(results, fresh, heldNotes, label, rereadError);
+    this.saveNote = this.settle(results, fresh, heldNotes, named, rereadError);
     // The allowed objects depend on the object's data: a written object's
     // sets are read again when its rows ask (after settle named the values).
     this.forgetAllowed(reread);

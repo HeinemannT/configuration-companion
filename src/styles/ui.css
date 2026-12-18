@@ -141,6 +141,10 @@ button.ui-sw { cursor: pointer; }
 .cm-ref-peek .ow-peek-note, .cm-ref-peek .ow-more { display: block; }
 .cm-ref-btn { height: 22px; min-width: 22px; padding: 0 6px; border: 0; border-radius: var(--radius-2); background: none; color: var(--text-secondary); font-size: var(--ui-fs-xs); cursor: pointer; }
 .cm-ref-btn:hover, .cm-ref-btn:focus-visible { background: var(--layer-hover); color: var(--text-primary); }
+/* The second open (the object window) beside the peek's Open: quieter. */
+.cm-ref-btn--quiet { color: var(--text-helper); }
+.cm-ref-btn--more { display: inline; height: auto; padding: 0 4px; color: var(--text-brand); }
+.ow-card-h .ow-card-alt { color: var(--text-helper); }
 
 /* ── keyboard cheat sheet (lib/cheat-sheet.ts; `?` in every window) ─
  * A modal list of the current window's keys, from lib/shortcuts.ts. */
@@ -214,7 +218,7 @@ button.ui-sw { cursor: pointer; }
 :is(.ow-code, .cs, .cmp-sbs, .editor-book-snippet-code) .s-class { color: var(--ec-class); font-weight: 700; }
 :is(.ow-code, .cs, .cmp-sbs, .editor-book-snippet-code) .s-idspace { color: var(--ec-idspace); }
 :is(.ow-code, .cs, .cmp-sbs, .editor-book-snippet-code) .s-prop { color: var(--ec-prop); }
-:is(.ow-code, .cs, .cmp-sbs, .editor-book-snippet-code) .s-expr { color: var(--ec-expr); text-decoration: underline; }
+:is(.ow-code, .cs, .cmp-sbs, .editor-book-snippet-code) .s-expr { color: var(--ec-expr); text-decoration: underline dotted; text-underline-offset: 3px; }
 :is(.ow-code, .cs, .cmp-sbs, .editor-book-snippet-code) .s-op { color: var(--ec-op); }
 :is(.ow-code, .cs, .cmp-sbs, .editor-book-snippet-code) .s-str { color: var(--ec-str); }
 :is(.ow-code, .cs, .cmp-sbs, .editor-book-snippet-code) .s-num { color: var(--ec-num); }

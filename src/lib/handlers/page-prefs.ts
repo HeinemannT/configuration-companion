@@ -31,6 +31,12 @@ export function isFrameKind(kind: unknown): kind is FrameKind {
   return typeof kind === 'string' && FRAME_KINDS.has(kind);
 }
 
+/** Storage key of a window's placement. The second editor window (`slot`
+ *  2) has its own; every other window and slot uses the kind's key. */
+export function frameBoundsKey(kind: FrameKind, slot?: unknown): string {
+  return FRAME_BOUNDS_KEY_PREFIX + kind + (kind === 'editor' && slot === 2 ? '_2' : '');
+}
+
 /** Four finite numbers in screen range, sizes positive; null otherwise. */
 export function validBounds(value: unknown): Bounds | null {
   if (typeof value !== 'object' || value === null) return null;
@@ -58,7 +64,7 @@ export function validPortableIdConfig(value: unknown): PortableIdConfig {
 
 register('FRAME_BOUNDS_GET', async (msg, respond) => {
   if (!isFrameKind(msg.kind)) { respond({ type: 'FRAME_BOUNDS_DATA', bounds: null }); return; }
-  const key = FRAME_BOUNDS_KEY_PREFIX + msg.kind;
+  const key = frameBoundsKey(msg.kind, msg.slot);
   try {
     const stored = await chrome.storage.local.get(key);
     respond({ type: 'FRAME_BOUNDS_DATA', bounds: validBounds(stored[key]) });
@@ -72,7 +78,7 @@ register('FRAME_BOUNDS_SAVE', async (msg, respond) => {
   const bounds = validBounds(msg.bounds);
   if (!isFrameKind(msg.kind) || !bounds) { respond({ type: 'FRAME_BOUNDS_DATA', bounds: null }); return; }
   try {
-    await chrome.storage.local.set({ [FRAME_BOUNDS_KEY_PREFIX + msg.kind]: bounds });
+    await chrome.storage.local.set({ [frameBoundsKey(msg.kind, msg.slot)]: bounds });
     respond({ type: 'FRAME_BOUNDS_DATA', bounds });
   } catch (e) {
     log.swallow('pagePrefs:boundsSave', e);

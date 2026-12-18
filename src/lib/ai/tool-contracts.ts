@@ -2,7 +2,8 @@
 
 /** A minimal JSON-Schema object shape — the subset both dialects accept. */
 export interface ToolPropertySchema {
-  type: 'string' | 'array' | 'boolean';
+  type: 'string' | 'array' | 'boolean' | 'integer';
+  minimum?: number;
   description: string;
   enum?: string[];
   items?: { type: 'string' };
@@ -71,7 +72,7 @@ const TOOL_CONTRACT_LIST = [
   defineTool({
     name: 'read_object',
     description:
-      'Read one BMP object by RID, business ID, or verified EC reference. Without properties it returns an intentionally incomplete overview and code-slot sizes; with properties it returns up to 8 exact effective values with instance/template source and verified referenced objects. Use for identity or requested current values, not relationship enumeration or aggregation. Prefer a returned rid= over bid=; numeric business IDs are not automatically RIDs.',
+      'Read one BMP object by RID, business ID, or verified EC reference. Without properties it returns an intentionally incomplete overview and code-slot sizes; with properties it returns up to 8 exact effective values with instance/template source and verified referenced objects. Use for identity or requested current values, not relationship enumeration or aggregation. The overview includes a code slot only when it has 1,200 characters or fewer; read a longer code slot with read_code. Prefer a returned rid= over bid=; numeric business IDs are not automatically RIDs.',
     parameters: {
       type: 'object',
       properties: {
@@ -99,19 +100,31 @@ const TOOL_CONTRACT_LIST = [
   defineTool({
     name: 'read_code',
     description:
-      'Read one raw code-bearing property without evaluating it. Use a widget RID/code slot from read_layout. ExtendedTable rows come from property="expression"; answer directly from complete source when it names the collection and table fields, without re-running it.',
+      'Read the stored source of one code property without running it. One call returns up to about 46,000 characters, which is the whole source for most scripts. The result gives charCount and lineCount for the whole source and the returned range (offset, endOffset, startLine, endLine). If reachedEnd is false, the source continues: call read_code again with the same ref and property and with offset set to nextOffset, and repeat until reachedEnd is true. Use a widget RID and code slot from read_layout. ExtendedTable rows come from property="expression". When the complete source names the collection and the table fields, answer from the source; do not run it again.',
     parameters: {
       type: 'object',
       properties: {
         ref: { type: 'string', description: 'Exact RID, business ID, or verified t.*/o.*/r.* reference; prefer a returned rid=.' },
         refType: { type: 'string', enum: ['rid', 'businessId'], description: 'Optional kind; set businessId for a numeric business ID.' },
         property: { type: 'string', description: 'Raw code property, e.g. "expression", "html", "javascript", "css", "text" or "longText".' },
+        offset: {
+          type: 'integer',
+          minimum: 0,
+          description: 'Optional. The character position where reading starts, counted from 0. Omit it on the first call. To read more, use the nextOffset value of the previous result.',
+        },
+        sourceHash: {
+          type: 'string',
+          description: 'Optional. The sourceHash of the previous result, sent with its nextOffset. If the stored source changed in between, the call fails and asks to start again from offset 0.',
+        },
       },
       required: ['ref', 'property'],
       additionalProperties: false,
     },
-    resultDescription: 'Returns objectRid, property, language, character count, code, and complete.',
-    summarize: input => `read_code ${stringArgument(input, 'ref')}.${stringArgument(input, 'property')}`.trim(),
+    resultDescription: 'Returns objectRid, property, language, charCount, lineCount, offset, endOffset, startLine, endLine, complete (true when this result holds the whole source), reachedEnd, nextOffset (only when more follows), sourceHash (send it back with nextOffset), note (what was returned and how to read the rest), and code.',
+    summarize: input => {
+      const offset = typeof input.offset === 'number' || typeof input.offset === 'string' ? ` from ${String(input.offset)}` : '';
+      return `read_code ${stringArgument(input, 'ref')}.${stringArgument(input, 'property')}${offset}`.trim();
+    },
   }),
   defineTool({
     name: 'read_type',
@@ -205,7 +218,7 @@ const TOOL_CONTRACT_LIST = [
   defineTool({
     name: 'preview_ec',
     description:
-      'Run read-only Extended Code and return the live result/error. It never commits and must not call external resources. Use only when structured tools cannot answer an investigative query, or to check one uncertain joined/grouped/aggregated/calculated deferred expression. Do not preview an outer mutation (submit_change_ticket does that) or an ordinary descendant list (query_context). After one complete result, answer or submit immediately.',
+      'Run read-only Extended Code and return the live result/error. It never commits and must not call external resources. Use only when structured tools cannot answer an investigative query, or to check one uncertain joined/grouped/aggregated/calculated deferred expression. Do not preview an outer mutation (submit_change_ticket does that) or an ordinary descendant list (query_context). After one complete result, answer or submit immediately. A log longer than about 46,000 characters is cut: then complete is false and note gives the full size. preview_ec cannot return the cut part; to see it, run a script that writes less.',
     parameters: {
       type: 'object',
       properties: {
@@ -214,7 +227,7 @@ const TOOL_CONTRACT_LIST = [
       required: ['code'],
       additionalProperties: false,
     },
-    resultDescription: 'Returns Preview log, warning flag, and complete.',
+    resultDescription: 'Returns log, hasWarning and complete; when the log was cut, also logCharCount, logLineCount, returnedChars and note.',
     summarize: input => {
       const code = stringArgument(input, 'code');
       const lines = code ? code.split('\n').length : 0;
@@ -262,6 +275,13 @@ export function validateToolInput(name: string, input: Record<string, unknown>):
       }
     } else if (property.type === 'boolean') {
       if (typeof value !== 'boolean') return `${name}."${key}" must be a boolean.`;
+    } else if (property.type === 'integer') {
+      // Digits sent as a string are accepted: some models quote numbers.
+      const numeric = typeof value === 'string' && /^\s*-?\d+\s*$/.test(value) ? Number(value) : value;
+      if (typeof numeric !== 'number' || !Number.isInteger(numeric)) return `${name}."${key}" must be a whole number.`;
+      if (property.minimum !== undefined && numeric < property.minimum) {
+        return `${name}."${key}" must be ${property.minimum} or more.`;
+      }
     } else if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
       return `${name}."${key}" must be an array of strings.`;
     }

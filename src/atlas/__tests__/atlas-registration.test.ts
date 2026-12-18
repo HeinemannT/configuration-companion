@@ -14,6 +14,19 @@ const ROOT = join(__dirname, '../../..');
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
 
 describe('Atlas page registration', () => {
+  it('keeps its filter in extension storage (cleared with the local data), read before the types are drawn', () => {
+    const src = read('src/atlas/atlas.ts');
+    expect(src).not.toMatch(/\b(loadFilter|saveFilter)\b/);
+    // Read once, with the page's earlier localStorage entry handed over to be moved.
+    expect(src).toMatch(/readFilter\(environment, undefined, pageStorage\)/);
+    // A choice made before the read answers is not overwritten by it.
+    expect(src).toMatch(/if \(!filterChosen\) state\.filter = f/);
+    // The model is put on screen only after the filter is known: no flash from all types to the filtered set.
+    expect(src.indexOf('await filterKnown')).toBeGreaterThan(-1);
+    expect(src.indexOf('await filterKnown')).toBeLessThan(src.indexOf('state.model = r.model'));
+    expect(src).toMatch(/writeFilter\(environment, state\.filter\)\.catch\(/);
+  });
+
   it('is a build entry and a generated output directory, and no in-page window', async () => {
     const { isFrameKind } = await import('../../lib/handlers/page-prefs');
     expect(isFrameKind('atlas')).toBe(false);

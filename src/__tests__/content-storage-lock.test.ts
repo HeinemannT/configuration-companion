@@ -52,13 +52,13 @@ describe('in-page window placement', () => {
     expect(page.touched).toEqual([]);
   });
 
-  it('saves a corrected placement through the worker', async () => {
+  it('fits a stored placement to the page without overwriting it (a wider page gets it back)', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    await mountWith({ left: -5000, top: 30, width: 500, height: 300 });
+    const host = await mountWith({ left: -5000, top: 30, width: 500, height: 300 });
     await vi.advanceTimersByTimeAsync(450);
-    const save = page.sendMessage.mock.calls.map(c => c[0]).find(m => m.type === 'FRAME_BOUNDS_SAVE');
-    expect(save).toMatchObject({ type: 'FRAME_BOUNDS_SAVE', kind: 'objectview', bounds: { width: 500, height: 300 } });
-    expect(save.bounds.left).toBeGreaterThanOrEqual(0);
+    expect(parseFloat(host.style.left)).toBeGreaterThanOrEqual(0);
+    expect(host.style.width).toBe('500px');
+    expect(page.sendMessage.mock.calls.map(c => c[0]).find(m => m.type === 'FRAME_BOUNDS_SAVE')).toBeUndefined();
     expect(page.touched).toEqual([]);
   });
 

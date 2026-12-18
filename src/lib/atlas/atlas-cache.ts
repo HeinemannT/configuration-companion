@@ -8,8 +8,9 @@ import type { AtlasModel } from './model';
 import { log } from '../logger';
 
 const STORAGE_KEY = 'crev_atlas_model_v1';
-/** 2: the model carries object counts and how many objects fill each reference. */
-const VERSION = 2;
+/** 2: the model carries object counts and how many objects fill each reference.
+ *  3: built-in types and references (`builtIn` on an edge), types without a connection. */
+const VERSION = 3;
 
 /** `readMs`: how long the read took (absent on a copy stored before it was kept). */
 interface Entry { version: typeof VERSION; fetchedAt: number; readMs?: number; model: AtlasModel }

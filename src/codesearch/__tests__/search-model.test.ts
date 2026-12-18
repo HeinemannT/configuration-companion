@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CodeSearchHit } from '../../lib/code-search';
 import {
-  addRecent, checkedText, coverageText, dateTimeText, durationText, facetEntries, filterButtonText, filterWords, indexFacets, indexText, navRows, optionsText, parseRecents, propLabel,
+  addRecent, checkedText, copyFooterText, coverageText, dateTimeText, durationText, facetEntries, filterButtonText, filterWords, indexFacets, indexText, navRows, optionsText, parseRecents, propLabel,
   removeRecent, step, summaryText, toggle, topTypes, typeLabel, RECENTS_MAX, type RecentSearch,
 } from '../search-model';
 
@@ -170,5 +170,17 @@ describe('sentences', () => {
     const undone = [{ key: 'portal', name: 'Portal', done: false }, { key: 'page', name: 'Page', done: false }];
     expect(indexText({ state: 'building', syncedAt: null, objects: 0, pending: 0, roots: undone, progress: { read: 400, toRead: 3573 } })).toBe('Making the copy: 400 of 3,573 objects read.');
     expect(summaryText({ matchedObjects: 4, matches: 6, lines: 5, byType: {}, typeCounts: {}, propCounts: {}, kindCounts: {}, whereCounts: {}, rows: 4, more: false, ms: 1, coverage: { source: 'index', searched: 1, total: 1, complete: true } }, 'refs')).toBe('6 places on 5 lines in 4 objects');
+  });
+});
+
+describe('the footer of a search in a complete copy (Atlas\'s words)', () => {
+  const at = new Date(2026, 11, 17, 14, 46).getTime();
+  it('the copy\'s date, then how many of the copy\'s objects were searched and why not all', () => {
+    expect(copyFooterText(at, 7238)).toBe('Code copy from 17 Dec 14:46');
+    // The default places leave organisation instances out; the copy (and Atlas) counts them.
+    expect(copyFooterText(at, 7238, 3638, 'organisation')).toBe('Searched 3,638 of 7,238 objects in the copy from 17 Dec 14:46 (organisation instances left out)');
+    expect(copyFooterText(at, 7238, 120, 'filters')).toBe('Searched 120 of 7,238 objects in the copy from 17 Dec 14:46 (the others are outside the filters)');
+    expect(copyFooterText(at, 7238, 7238, null)).toBe('Searched 7,238 objects in the copy from 17 Dec 14:46');
+    expect(copyFooterText(at, 1, 1)).toBe('Searched 1 object in the copy from 17 Dec 14:46');
   });
 });

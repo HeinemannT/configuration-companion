@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { budgetChatHistory } from '../context-budget';
+import { budgetChatHistory, toolCharacterBudget, TOOL_RESULTS_RESERVE_TOKENS } from '../context-budget';
 import type { AiChatTurn } from '../types';
 
 describe('budgetChatHistory', () => {
@@ -51,5 +51,25 @@ describe('budgetChatHistory', () => {
     expect(result.estimatedInputCharacters).toBe(10_000);
     expect(result.inputCharacterBudget).toBe(0);
     expect(result.fixedInputOverBudgetCharacters).toBe(10_000);
+  });
+
+  it('leaves room in the model window for the turn\'s tool results; the request itself is never cut', () => {
+    const history: AiChatTurn[] = [
+      { role: 'user', text: 'q'.repeat(220_000) },
+      { role: 'assistant', text: 'a' },
+    ];
+    // The history ceiling alone would keep it; a 100K window less its tool reserve does not.
+    const plain = budgetChatHistory({ system: 's', user: 'u', history, maxInputTokens: 96_000, maxOutputTokens: 4_096 });
+    expect(plain.history).toHaveLength(2);
+    const windowed = budgetChatHistory({ system: 's', user: 'u', history, maxInputTokens: 96_000, maxOutputTokens: 4_096, contextWindowTokens: 100_000 });
+    expect(windowed.history).toEqual([]);
+    expect((100_000 - Math.min(TOOL_RESULTS_RESERVE_TOKENS, 25_000) - 4_096 - 4_096) * 3).toBeLessThan(220_000);
+    expect(windowed.fixedInputOverBudgetCharacters).toBe(0);
+  });
+
+  it('gives the tool loop the window less output, framing and the prepared input', () => {
+    expect(toolCharacterBudget({ contextWindowTokens: 128_000, maxOutputTokens: 4_096, estimatedInputCharacters: 30_000 }))
+      .toBe((128_000 - 4_096 - 4_096) * 3 - 30_000);
+    expect(toolCharacterBudget({ maxInputTokens: 10_000, maxOutputTokens: 4_096, estimatedInputCharacters: 30_000 })).toBe(0);
   });
 });

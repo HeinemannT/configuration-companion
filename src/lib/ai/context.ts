@@ -17,8 +17,10 @@ import { typeAffordances, codeFieldsFor } from '../widget-metadata';
 import { objectReferenceToken } from './tools';
 
 /** How many characters of a single slot body to inline before pointing the
- *  model at the read_object tool instead. Keeps the cached prefix bounded. */
-export const SLOT_INLINE_CAP = 6000;
+ *  model at read_code for the rest. The context rides in the volatile user
+ *  turn, so this bounds per-turn input, not the cached prefix. 20,000
+ *  characters (about 5,000–7,000 tokens) inlines ordinary long scripts whole. */
+export const SLOT_INLINE_CAP = 20_000;
 
 /** Escape a value for an XML-ish attribute. Deterministic and lossless enough
  *  for identity strings (names can carry quotes / angle brackets). */
@@ -85,7 +87,11 @@ function renderSource(src: AiContextSource): string {
     lines.push('```' + fenceLang(s.lang));
     lines.push(body);
     lines.push('```');
-    if (truncated) lines.push('(slot truncated — use read_object for the full body)');
+    if (truncated) {
+      lines.push(`(slot truncated: only the first ${SLOT_INLINE_CAP} of ${s.code.length} characters are shown. `
+        + `To read the rest of the saved source, call read_code with ref "${o.rid}", refType "rid", property "${s.name}" and offset ${SLOT_INLINE_CAP}. `
+        + 'read_code returns the saved source; unsaved changes in the editor are not in it.)');
+    }
     lines.push('    </slot>');
   }
 

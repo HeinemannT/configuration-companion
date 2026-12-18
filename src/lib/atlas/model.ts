@@ -40,6 +40,8 @@ export interface AtlasEdge {
   historical?: boolean;
   /** The property's `advanced` setting: its objects come from an expression. */
   advanced?: boolean;
+  /** A built-in reference of BMP (builtin.ts); absent: a configured reference property. */
+  builtIn?: boolean;
 }
 
 /** A reverse reference property: a read-only list of the objects that point here through `forward`. */
@@ -61,10 +63,16 @@ export function plainClassName(cls: string): string {
   return words.map((w, i) => (i === 0 ? w : w.toLowerCase())).join(' ');
 }
 
-/** The name BMP gives the class, in full ("Enterprise risk assessment"). */
+/** The name BMP gives the class, in full ("Enterprise risk assessment"); an enterprise class without one reads "Enterprise incident". */
 export function fullTypeName(model: AtlasModel, cls: string): string {
-  return model.types[cls]?.name || plainClassName(cls);
+  const name = model.types[cls]?.name;
+  if (name) return name;
+  return /^Ce[A-Z]/.test(cls) ? `Enterprise ${plainClassName(cls.slice(2)).toLowerCase()}` : plainClassName(cls);
 }
+
+/** Enterprise objects (configured types, `Ce…`) or BMP's built-in object types. */
+export type AtlasTypeKind = 'enterprise' | 'builtin';
+export const typeKind = (cls: string): AtlasTypeKind => (/^Ce[A-Z]/.test(cls) ? 'enterprise' : 'builtin');
 
 /** The name Atlas shows: BMP's, with "Enterprise" of an enterprise class cut to "CE" ("CE Risk Assessment"). */
 export function typeName(model: AtlasModel, cls: string): string {
@@ -257,4 +265,40 @@ export function fillText(model: AtlasModel, edge: AtlasEdge): string {
   const t = model.types[edge.from];
   if (edge.filled == null || t?.seen == null) return '';
   return t.count != null && t.count > t.seen ? `${edge.filled} of the first ${t.seen.toLocaleString('en-US')}` : `${edge.filled} of ${t.seen}`;
+}
+
+/** The same in words, for a card or a label: "Filled on 812 of 1,240 objects",
+ *  "Filled on 12 of the first 5,000 objects"; "" when not counted. */
+export function fillWords(model: AtlasModel, edge: AtlasEdge): string {
+  const t = model.types[edge.from];
+  if (edge.filled == null || t?.seen == null) return '';
+  const of = t.count != null && t.count > t.seen ? `the first ${t.seen.toLocaleString('en-US')}` : t.seen.toLocaleString('en-US');
+  return `Filled on ${edge.filled.toLocaleString('en-US')} of ${of} ${t.seen === 1 ? 'object' : 'objects'}`;
+}
+
+/** The types a route can reach from `end` in one or two steps (`dir` 'from':
+ *  `end` is the start; 'to': `end` is where the routes go), each with its
+ *  number of routes, the most routes first, then by name. */
+export function reachableTypes(model: AtlasModel, end: string, dir: 'from' | 'to'): Array<{ cls: string; routes: number }> {
+  const out: Array<{ cls: string; routes: number }> = [];
+  for (const cls of gridOrder(model)) {
+    if (cls === end) continue;
+    const n = (dir === 'from' ? findRoutes(model, end, cls) : findRoutes(model, cls, end)).length;
+    if (n) out.push({ cls, routes: n });
+  }
+  return out.sort((a, b) => b.routes - a.routes || typeName(model, a.cls).localeCompare(typeName(model, b.cls)));
+}
+
+/** "CE Risk Assessments", "CE Policies", "CE Processes": the shown name for many objects of a type. */
+export function pluralTypeName(name: string): string {
+  if (/[^aeiou]y$/i.test(name)) return `${name.slice(0, -1)}ies`;
+  if (/(s|x|z|ch|sh)$/i.test(name)) return `${name}es`;
+  return `${name}s`;
+}
+
+/** "812 / 1,240": the objects that fill a reference of the ones looked at; "" when not counted. */
+export function fillFigure(model: AtlasModel, edge: AtlasEdge): string {
+  const seen = model.types[edge.from]?.seen;
+  if (edge.filled == null || seen == null) return '';
+  return `${edge.filled.toLocaleString('en-US')} / ${seen.toLocaleString('en-US')}`;
 }

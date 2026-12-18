@@ -280,9 +280,10 @@ describe('data objects', () => {
     release(template());
     await flush();
     const rows = [...root.querySelectorAll<HTMLElement>('.ow-row')];
-    expect(rows.map(r => r.dataset.rid)).toEqual([RA, TPL, DV, CONT]);
-    // Containers start folded; their ActionButtons are one click away.
-    expect(rows[3].getAttribute('aria-expanded')).toBe('false');
+    // One default for the structure: every node open, the template's containers too.
+    expect(rows.map(r => r.dataset.rid).slice(0, 4)).toEqual([RA, TPL, DV, CONT]);
+    expect(rows[3].getAttribute('aria-expanded')).toBe('true');
+    expect(rows.length).toBeGreaterThan(4);
     expect(root.querySelector('.ow-row[aria-selected="true"]')?.getAttribute('data-rid')).toBe(RA);
     // Still no Template | Instance switch.
     expect(root.querySelector('.ow-head .ow-seg')).toBeNull();

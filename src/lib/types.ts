@@ -263,7 +263,13 @@ export interface ObjectWindowFrameActivation {
 export interface ObjectWindowDraft { prop: string; value: string }
 
 /** A property and line to land on in the object window. */
-export interface ObjectWindowFocus { prop: string; line: number }
+export interface ObjectWindowFocus {
+  prop: string;
+  line: number;
+  /** The line's text where it was found (Code Search's copy). When the stored
+   *  code moved since the copy, the window lands on the nearest line with it. */
+  text?: string;
+}
 
 /** The search that opened the object window: the first trail step; Back
  *  from the first step returns to it. */
@@ -303,6 +309,21 @@ export interface EditorFrameActivation {
   scrollToText?: string;
   /** The whole new text of `property`, to show as a diff (Point and tell). */
   proposal?: string;
+  /** The editor window this one was opened from (a reference in its code):
+   *  the window shows a link back to that line. */
+  from?: EditorNavigationFrom;
+}
+
+/** Where a navigation between editor windows started: the window (its
+ *  frame id in the page), the object it showed and the calling line. */
+export interface EditorNavigationFrom {
+  /** Frame id of the editor window (content-frame-overlay). */
+  frame: string;
+  /** 64-bit RID, always a string. */
+  rid: string;
+  name?: string;
+  property?: string;
+  line?: number;
 }
 
 /** Result of asking the content script to mount a frame. Callers that prepare

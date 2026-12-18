@@ -2,13 +2,14 @@ import { describe, it, expect } from 'vitest';
 import {
   truncateToolResult, TOOL_RESULT_CAP, TRUNCATION_MARKER, MAX_TOOL_CALLS, MAX_TOOL_ROUNDS,
   mergeObjectReferences, objectReferencePattern, objectReferenceToken, toolResultWithObjects,
-  boundedToolResult, toolResultEvidenceKey, toolResultForModel,
+  boundedToolResult, toolResultEvidenceKey, toolResultForModel, toolResultCap,
 } from '../tools';
+import { previewLogData, TEXT_TOOL_RESULT_CAP } from '../code-paging';
 import {
   TOOL_CONTRACTS, TOOL_DEFS, TOOL_NAMES, summarizeToolCall,
   toAnthropicTools, toOpenAiTools, validateToolInput,
 } from '../tool-contracts';
-import { toolSuccess } from '../tool-results';
+import { toolFailure, toolSuccess } from '../tool-results';
 
 describe('tool schemas', () => {
   it('exposes the eight read-only tools', () => {
@@ -38,7 +39,10 @@ describe('tool schemas', () => {
     expect(context?.description).toContain('call this once');
     expect(context?.description).toContain('tabs/widgets/table rows (read_layout)');
     const readCode = TOOL_DEFS.find(tool => tool.name === 'read_code');
-    expect(readCode?.description).toContain('without re-running it');
+    expect(readCode?.description).toContain('do not run it again');
+    expect(readCode?.description).toContain('offset set to nextOffset');
+    expect(readCode?.parameters.properties.offset).toMatchObject({ type: 'integer', minimum: 0 });
+    expect(readCode?.parameters.required).toEqual(['ref', 'property']);
     const readObject = TOOL_DEFS.find(tool => tool.name === 'read_object');
     expect(readObject?.parameters.properties.properties?.type).toBe('array');
     expect(readObject?.description).toContain('intentionally incomplete overview');
@@ -190,19 +194,101 @@ describe('structured object references', () => {
     const result = boundedToolResult({
       content: 'fallback summary',
       isError: false,
-      structuredContent: toolSuccess('read_code', {
-        objectRid: '1', property: 'expression', language: 'extended',
-        code: 'x'.repeat(TOOL_RESULT_CAP * 2), charCount: TOOL_RESULT_CAP * 2, complete: false,
+      structuredContent: toolSuccess('code_search', {
+        pattern: 'x', returned: 1, capped: false, complete: true,
+        matches: [{ objectRid: '1', property: 'expression', lines: [{ line: 1, text: 'x'.repeat(TOOL_RESULT_CAP * 2) }] }],
       }),
     });
     const wire = toolResultForModel(result);
     expect(result.isError).toBe(true);
     expect(JSON.parse(wire)).toMatchObject({
-      tool: 'read_code',
+      tool: 'code_search',
       status: 'error',
       error: { message: expect.stringContaining('Narrow the query') },
     });
     expect(wire).not.toContain('fallback summary');
+  });
+
+  it('never turns an oversized read_code result into an error; it cuts the code and says how to continue', () => {
+    const code = 'line of code\n'.repeat(Math.ceil((TEXT_TOOL_RESULT_CAP * 2) / 13));
+    const result = boundedToolResult({
+      content: 'summary',
+      isError: false,
+      structuredContent: toolSuccess('read_code', {
+        objectRid: '7', property: 'expression', language: 'extended',
+        charCount: code.length, lineCount: 1, offset: 0, endOffset: code.length,
+        startLine: 1, endLine: 1, complete: true, reachedEnd: true, code,
+      }),
+    });
+    expect(result.isError).toBe(false);
+    const wire = toolResultForModel(result);
+    expect(wire.length).toBeLessThanOrEqual(TEXT_TOOL_RESULT_CAP);
+    const data = JSON.parse(wire).data;
+    expect(data.complete).toBe(false);
+    expect(data.reachedEnd).toBe(false);
+    expect(code.startsWith(data.code)).toBe(true);
+    expect(data.nextOffset).toBe(data.code.length);
+    expect(data.note).toContain(`offset ${data.nextOffset}`);
+  });
+
+  it('keeps the BMP message of an oversized preview_ec failure and drops the echoed code', () => {
+    const result = boundedToolResult({
+      content: 'EC error',
+      isError: true,
+      structuredContent: toolFailure('preview_ec', 'Unknown property foo at line 3', {
+        attemptedCode: 'x'.repeat(TEXT_TOOL_RESULT_CAP * 2), line: 3,
+      }),
+    });
+    expect(JSON.parse(toolResultForModel(result))).toEqual(expect.objectContaining({
+      status: 'error',
+      error: { message: 'Unknown property foo at line 3', line: 3 },
+    }));
+  });
+
+  it('cuts an oversized preview_ec log to fit and names the full size', () => {
+    const log = 'row\n'.repeat(TEXT_TOOL_RESULT_CAP);
+    const result = boundedToolResult({
+      content: log,
+      isError: false,
+      structuredContent: toolSuccess('preview_ec', { ok: true, log, hasWarning: false, complete: true }),
+    });
+    const wire = toolResultForModel(result);
+    expect(wire.length).toBeLessThanOrEqual(TEXT_TOOL_RESULT_CAP);
+    expect(JSON.parse(wire).data).toMatchObject({ complete: false, logCharCount: log.length });
+  });
+
+  it('re-cuts an already cut preview_ec log without calling the cut part the whole log', () => {
+    const whole = 'row\n'.repeat(TEXT_TOOL_RESULT_CAP * 2);
+    const cut = previewLogData(whole, false);
+    expect(cut.complete).toBe(false);
+    // The cut result no longer fits (a smaller room this turn): cut again.
+    const result = boundedToolResult({ content: 'x', isError: false, structuredContent: toolSuccess('preview_ec', cut) }, 5_000);
+    const data = JSON.parse(toolResultForModel(result)).data;
+    expect(data.log.length).toBeLessThan(cut.log.length);
+    expect(data).toMatchObject({ complete: false, logCharCount: whole.length, logLineCount: cut.logLineCount });
+    expect(data.note).toContain(`${whole.length.toLocaleString('en-US')} characters`);
+  });
+
+  it('fits read_code into the room left in the window, with the continuation', () => {
+    const code = 'line of code\n'.repeat(3_000);
+    const result = boundedToolResult({
+      content: 'summary', isError: false,
+      structuredContent: toolSuccess('read_code', {
+        objectRid: '7', property: 'expression', language: 'extended',
+        charCount: code.length, lineCount: 3_000, offset: 0, endOffset: code.length,
+        startLine: 1, endLine: 3_000, complete: true, reachedEnd: true, code, sourceHash: 'h',
+      }),
+    }, 6_000);
+    expect(JSON.stringify(result.structuredContent).length).toBeLessThanOrEqual(6_000);
+    const data = (result.structuredContent as { data: { reachedEnd: boolean; note: string } }).data;
+    expect(data.reachedEnd).toBe(false);
+    expect(data.note).toContain('sourceHash "h"');
+  });
+
+  it('gives the text tools the larger cap and structured tools the default cap', () => {
+    expect(toolResultCap('read_code')).toBe(TEXT_TOOL_RESULT_CAP);
+    expect(toolResultCap('preview_ec')).toBe(TEXT_TOOL_RESULT_CAP);
+    expect(toolResultCap('read_layout')).toBe(TOOL_RESULT_CAP);
   });
 
   it('deduplicates by RID while keeping richer identity', () => {

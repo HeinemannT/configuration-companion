@@ -13,7 +13,8 @@ export interface ConfirmOpts {
   body: string | Node | Array<string | Node | null | false>;
   confirmLabel?: string;
   cancelLabel?: string;
-  confirmVariant?: 'accent' | 'danger' | 'success';
+  /** `primary`: filled, for the one action the dialog exists for. */
+  confirmVariant?: 'primary' | 'accent' | 'danger' | 'success';
   /** Verified actor for command-backed writes. */
   actor?: string;
 }

@@ -8,7 +8,9 @@
 
 :root {
   --ow-title-h: 36px;
-  --ow-head-h: 52px;
+  --ow-head-h: 44px;
+  /* The width of a value box in the property mask, and of its editor. */
+  --ow-val-w: 400px;
   --ow-tree-w: 296px;
   --ow-label-w: 140px;
   --ow-grid-row-h: 32px;
@@ -607,14 +609,43 @@ html body {
 /* ── detail pane ────────────────────────────────────────────────── */
 /* The gutter is reserved: a scrollbar appearing never moves the pane. */
 .ow-detail { scrollbar-width: thin; scrollbar-gutter: stable; overflow-y: auto; overflow-x: hidden; min-height: 0; padding: 0 var(--ow-inset) var(--space-6); }
-.ow-sub { padding: var(--space-3) var(--ui-inset) var(--space-4); }
-.ow-sub-kind { display: flex; align-items: center; gap: var(--space-2); height: var(--space-6); font-size: var(--ui-fs-sm); color: var(--text-secondary); }
+/* The selected object's header: one row of about 44 px. */
+.ow-sub { padding: var(--space-1) var(--ui-inset) 0; }
+.ow-sub:empty { display: none; }
+/* The root's header is the window head: name (pencil on hover), type, ID chip, Copy. */
+/* The name shrinks last: the ID chips give up characters first. A shrink
+   factor near zero (not 1) keeps a name that just fits from losing a
+   fraction of a pixel to them and ending in "…"; one pixel of padding
+   absorbs what is left of that fraction. */
+.ow-head .ow-sub-name { flex: 0 0.01 auto; min-width: 6em; }
+.ow-head .ow-sub-name h2 { padding-right: 1px; }
+.ow-head .ow-chip, .ow-head .ow-menu-wrap { flex: none; }
+/* The name keeps its words before an ID gives up characters. */
+.ow-head .ow-chip { flex: 0 1000 auto; min-width: 44px; overflow: hidden; }
+/* An ID shrinks to "asse…" at most; a short one ("101") stays whole. */
+.ow-head .ow-chip .v { min-width: calc(4ch + 2 * var(--space-2)); overflow: hidden; text-overflow: ellipsis; }
+/* Narrow: the name keeps its room; the chip and Copy say less. */
+@container ow (max-width: 719px) {
+  .ow-head .ow-chip .k, .ow-head .ow-menu-lbl { display: none; }
+}
+.ow-sub-row { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; min-width: 0; }
+.ow-sub-row > :not(.ow-sub-name) { flex: none; }
+.ow-sub-row > .ow-sub-name { flex: 0 1 auto; }
+@container ow (max-width: 719px) { .ow-sub-row > .ow-sub-kind { display: none; } }
+.ow-sub-tile { width: 24px; height: 24px; border-radius: var(--radius-2); color: var(--text-on-color); display: grid; place-items: center; flex: none; }
+.ow-sub-kind { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--ui-fs-sm); color: var(--text-secondary); white-space: nowrap; }
 .ow-dot { width: 8px; height: 8px; border-radius: var(--radius-1); flex: none; display: inline-block; }
 .ow-sub-kind .mid { color: var(--text-placeholder); }
 .ow-sub-kind code { font-size: var(--ui-fs-xs); color: var(--text-helper); }
-.ow-sub-name { display: flex; align-items: center; gap: var(--space-1); min-height: 28px; }
-.ow-sub-name h2 { margin: 0; font-size: var(--ui-fs-name); font-weight: 600; line-height: 24px; overflow-wrap: anywhere; }
-.ow-sub-ids { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-2); }
+.ow-sub-name { display: flex; align-items: center; gap: var(--space-1); min-width: 0; min-height: 28px; }
+.ow-sub-name h2 { margin: 0; min-width: 0; font-size: var(--ui-fs-name); font-weight: 600; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ow-sub-name .ow-rename { opacity: 0; }
+.ow-sub-name:hover .ow-rename, .ow-sub-name .ow-rename:focus-visible { opacity: 1; }
+.ow-sub-ids { display: flex; align-items: center; gap: var(--space-2); }
+.ow-sub-root { font-size: var(--ui-fs-xs); }
+.ow-chip-copy { cursor: copy; }
+.ow-chip-copy:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.ow-chip-copy:not(:has(.ow-chip-acts)) .v { padding-right: var(--space-2); }
 
 .ow-sec { padding: 0 0 var(--space-5); }
 /* Section header: a quiet band, sticky while its section scrolls. */
@@ -641,6 +672,12 @@ html body {
 .ow-ln { display: flex; }
 .ow-ln .n { flex: none; width: 32px; padding-right: var(--space-2); text-align: right; color: var(--text-placeholder); user-select: none; box-shadow: inset -1px 0 var(--border-subtle); }
 .ow-ln .c { padding: 0 var(--space-3); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; color: var(--text-primary); }
+/* Indentation and the first word wrap as one: a long first word breaks inside
+ * itself rather than after the indentation, so the number never stands on an
+ * empty first row (code-view.ts leadEnd). */
+.ow-ln .c .lead { word-break: break-all; }
+/* The searched text on a search landing line, as Code Search marks it. */
+.ow-ln .ow-hit { background: var(--hit-bg, #fde9a7); color: inherit; border-radius: 2px; box-shadow: inset 0 -1px var(--hit-line, #e0b422); }
 .ow-ln.cut .c { color: var(--text-helper); font-style: italic; }
 
 .ow-reads { padding: 0 var(--ui-inset); display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: var(--ui-fs-xs); color: var(--text-helper); flex-wrap: wrap; }
@@ -664,7 +701,10 @@ html body {
 .ow-ref { display: inline-flex; align-items: center; gap: var(--space-2); height: var(--ui-ctl-h); padding: 0 var(--space-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-2); font-size: var(--ui-fs-sm); background: var(--bg); max-width: 100%; min-width: 0; white-space: nowrap; flex: 0 1 auto; }
 .ow-ref:hover { border-color: var(--brand-line); background: var(--brand-bg); }
 .ow-ref > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.ow-ref code { font-size: var(--ui-fs-xs); color: var(--text-helper); flex: none; }
+/* The name has priority: the ID gives way first (it shrinks far faster) and
+   is always on the chip's hover. */
+.ow-ref > .ow-ref-nm { flex: 0 1 auto; }
+.ow-ref code { font-size: var(--ui-fs-xs); color: var(--text-helper); flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ow-ref .ic { width: 12px; height: 12px; color: var(--text-helper); }
 /* A name that could not be read: the reason, Retry, and the open arrow. */
 .ow-ref-unread { cursor: default; }
@@ -1052,6 +1092,22 @@ button.ow-ac-tg:hover .chev:not(:empty) { color: var(--text-primary); background
   .ow-ac-row.stmt .ow-ac-olink { margin-top: var(--space-1); }
 }
 
+/* ── one-item structure (a single script): the tree is the drawer of the
+ *  narrow window at every width, behind the Structure button ─────────── */
+.ow[data-single="true"] .ow-body, .ow[data-single="true"][data-access="on"]:not([data-tree-w="user"]) .ow-body { grid-template-columns: minmax(0, 1fr); }
+.ow[data-single="true"] .ow-tree-btn { display: inline-flex; }
+.ow[data-single="true"] .ow-split { display: none; }
+.ow[data-single="true"] .ow-struct { position: absolute; z-index: 20; top: 0; bottom: 0; left: 0; width: min(var(--ow-tree-w), 88%); transform: translateX(-100%); visibility: hidden; transition: transform 120ms ease, visibility 0s linear 120ms; }
+.ow[data-single="true"][data-tree="open"] .ow-struct { transform: none; visibility: visible; transition: transform 120ms ease; }
+.ow[data-single="true"][data-tree="open"] .ow-scrim { display: block; position: absolute; inset: 0; z-index: 19; background: var(--ow-overlay-scrim); }
+
+/* ── structure hidden beside the mask (data-dock="off": a window under
+ *  1100px until the user shows it, or the user's choice); the Structure
+ *  button in the header shows it again ─────────────────────────────── */
+.ow[data-dock] .ow-tree-btn { display: inline-flex; }
+.ow[data-dock="off"] .ow-body, .ow[data-dock="off"][data-access="on"]:not([data-tree-w="user"]) .ow-body, .ow[data-dock="off"][data-tree-w="user"] .ow-body { grid-template-columns: minmax(0, 1fr); }
+.ow[data-dock="off"] .ow-struct, .ow[data-dock="off"] .ow-split { display: none; }
+
 /* ── narrow window (< 720px): the tree becomes an overlay ───────── */
 .ow-scrim { display: none; }
 @container ow (max-width: 719px) {
@@ -1268,6 +1324,8 @@ button.ow-ac-tg:hover .chev:not(:empty) { color: var(--text-primary); background
 .ow-kind { position: relative; display: inline-flex; align-items: center; height: 24px; color: var(--text-placeholder); }
 /* Historical: a clock on the glyph's lower right corner, on a patch of the pane's colour. */
 .ui .ow-kind .ow-kind-h { position: absolute; left: 7px; top: 13px; width: 8px; height: 8px; stroke-width: 2.4; background: var(--bg, #fff); border-radius: 50%; box-shadow: 0 0 0 1px var(--bg, #fff); color: var(--text-helper); }
+/* The clock hangs 4 px past the type icon: room for it before the name. */
+.ow-kind.hist { margin-right: 4px; }
 .ow-preason.ow-lock { position: absolute; right: var(--ui-inset); top: 6px; width: 28px; justify-content: center; color: var(--text-placeholder); }
 .ow-pr-more, .ow-pbox .hlp { font-size: var(--ui-fs-xs); color: var(--text-helper); white-space: nowrap; }
 .ow-pr-none { color: var(--text-placeholder); }
@@ -1313,6 +1371,9 @@ button.ow-ac-tg:hover .chev:not(:empty) { color: var(--text-primary); background
 .ow-pop > .ow-phint { margin: 0; padding: var(--space-1) var(--space-2) var(--space-2); background: var(--layer-01); }
 .ow-pop-btn { height: 24px; }
 .ow-menu-pop { width: 320px; }
+/* Opened upward where the pane has too little room below (fitPops). */
+.ow-pop.up { top: auto; bottom: calc(100% + 4px); }
+.ow-pop .ow-menu-list { flex: 1 1 auto; min-height: 0; }
 .ow-pop-h { padding: var(--space-2); border-bottom: 1px solid var(--border-subtle); }
 .ow-pop-h .ui-search { height: 28px; padding: 0 var(--space-2); gap: var(--space-2); }
 .ow-menu-q { flex: 1; min-width: 0; height: 26px; }
@@ -1326,6 +1387,9 @@ button.ow-ac-tg:hover .chev:not(:empty) { color: var(--text-primary); background
 .ow-menu-empty[hidden] { display: none; }
 /* Reference rows: chips in the row, the allowed objects in a menu under it. */
 .ow-ref-ed { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-width: 0; }
+.ow-ref-ed.ro { flex-direction: row; align-items: center; gap: var(--space-2); min-height: 28px; }
+/* Its children start at the left (not stretched), so a long chip is held to the row's width here. */
+.ow-ref-ed > * { max-width: 100%; }
 .ow-ref-box { padding: 2px var(--space-2); }
 .ow-ref-box > .ow-refs { flex: 1 1 auto; gap: 4px 6px; min-width: 0; }
 .ow-ref-go { margin-left: auto; color: var(--text-placeholder); opacity: 0; }
@@ -1362,6 +1426,11 @@ button.ow-ac-tg:hover .chev:not(:empty) { color: var(--text-primary); background
 .ow-ref-fail > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ow-ref-fail .ow-link { margin-left: auto; }
 .ow-review-err { flex-basis: 100%; font-size: var(--ui-fs-xs); color: var(--text-error); }
+/* The review reads as text: names and values in the UI font, monospace only for technical names. */
+.crev-modal-diff-list.ow-review-list { font-family: var(--font-ui); font-size: var(--ui-fs-sm); }
+.ow-review-list .crev-modal-diff-key { display: inline-flex; align-items: baseline; gap: 6px; color: var(--text-secondary); }
+.ow-review-acc { font: 400 var(--ui-fs-xs) var(--font-mono); color: var(--text-helper); }
+.ow-review-list .ow-ld { font-family: var(--font-mono); font-size: var(--ui-fs-xs); }
 /* Review of a reference change: the dated note on its own line; a list's
    added and removed objects one per line under the property. */
 /* A value that does not fit beside the name goes to the next line whole. */
@@ -1375,6 +1444,226 @@ button.ow-ac-tg:hover .chev:not(:empty) { color: var(--text-primary); background
   .ow-pr-l { grid-column: 1 / -1; padding-bottom: 0; }
   .ow-pr-v { grid-column: 1; }
   .ow-pbox { min-width: 0; }
+}
+
+/* ── Property mask (mask/mask-view.ts) ── */
+.ow-mask { display: flex; flex-direction: column; padding-bottom: var(--space-4); container: owm / inline-size; }
+.ow-mask[hidden], .ow-mg[hidden], .ow-mg-body[hidden], .ow-mr[hidden], .ow-mask-tab[hidden] { display: none; }
+/* Find and the group strip stay at the top while the groups scroll. */
+.ow-mask-top { position: sticky; top: var(--ow-trail-h, 0px); z-index: 4; display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); background: var(--bg); border-bottom: 1px solid var(--border-subtle); }
+/* One line: it scrolls sideways; a fade marks the side that hides more. */
+.ow-mask-strip { display: flex; flex-wrap: nowrap; gap: 0 var(--space-1); padding: 0 var(--ui-inset); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.ow-mask-strip::-webkit-scrollbar { display: none; }
+.ow-mask-strip.more-r { mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+.ow-mask-strip.more-l { mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
+.ow-mask-strip.more-l.more-r { mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+.ow-mask-tab { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 28px; padding: 0 var(--space-2); border-bottom: 2px solid transparent; font-size: var(--ui-fs-sm); color: var(--text-secondary); white-space: nowrap; }
+.ow-mask-tab:first-child { margin-left: calc(-1 * var(--space-2)); }
+.ow-mask-tab:hover { color: var(--text-primary); border-bottom-color: var(--border-strong); }
+.ow-mask-tab:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+/* The groups share one grid: one label column, as wide as the longest label
+   within 160–260 px (a longer one wraps), and the values in the rest. A mask
+   of 760 px or more runs the short rows of a group as two independent stacks
+   (.ow-mg-col), each with its own label column: labels of 120–170 px (the
+   longest CeAsset and Indicator labels wrap to two lines at 170) and fields
+   of at least 166 px at 760; about 230 px in the default 900 px window. */
+.ow-mg-all { display: grid; grid-template-columns: [l1] minmax(160px, max-content) [v1] minmax(0, 1fr); column-gap: var(--space-3); padding: 0 var(--ui-inset); max-width: 992px; }
+.ow-mg, .ow-mg-body, .ow-mg-run, .ow-mg-col, .ow-mr { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+.ow-mg-col { align-content: start; }
+.ow-mg { scroll-margin-top: calc(var(--ow-trail-h, 0px) + 72px); }
+/* Group heading: the title, its count, a rule to the right edge. */
+.ow-mg-h { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--space-2); height: 24px; margin-top: var(--space-3); margin-bottom: 2px; font-size: var(--ui-fs-sm); font-weight: 600; color: var(--text-primary); }
+.ow-mg-h::after { content: ""; flex: 1 1 auto; height: 1px; background: var(--border-subtle); }
+.ow-mg-h .n { font-weight: 400; font-size: var(--ui-fs-xs); color: var(--text-helper); }
+.ow-mg.ro .ow-mg-h { cursor: pointer; user-select: none; color: var(--text-secondary); }
+.ow-mg.ro .ow-mg-h:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.ow-mask-tab .n { font-size: var(--ui-fs-xs); color: var(--text-helper); }
+@container owm (min-width: 760px) {
+  .ow-mg-all { grid-template-columns: [l1] minmax(120px, max-content) [v1] minmax(0, 1fr) [l2] minmax(120px, max-content) [v2] minmax(0, 1fr); max-width: 1320px; }
+  .ow-mg-all .ow-mr-l { max-width: clamp(170px, 14cqi, 240px); }
+  /* A long label takes three lines at 170 px rather than lose its end (and its marks). */
+  .ow-mg-all .ow-mr-name[data-ptip] { -webkit-line-clamp: 3; line-clamp: 3; }
+  /* Each column a stack of its own: a tall row lengthens its column only. */
+  .ow-mg-run > .ow-mg-col { grid-column: 1 / 3; grid-row: 1; }
+  .ow-mg-run > .ow-mg-col.c2 { grid-column: 3 / 5; }
+  /* The gap between the two columns: the right column's label keeps off the left field. */
+  .ow-mg-col.c2 > .ow-mr > .ow-mr-l { padding-left: var(--space-5); }
+  .ow-mask.finding .ow-mg-run > .ow-mg-col { grid-column: 1 / -1; grid-row: auto; }
+  .ow-mask.finding .ow-mg-col.c2 > .ow-mr > .ow-mr-l { padding-left: 0; }
+}
+/* Row: label, then the field; read-only rows the value and the short reason at the right. Height 30 px. */
+.ow-mr { position: relative; align-items: start; min-height: 30px; }
+.ow-mr-l { display: flex; align-items: center; gap: 4px; min-height: 30px; min-width: 0; max-width: 260px; color: var(--text-secondary); }
+/* A long label wraps to a second line rather than end in "…". */
+.ow-mr-name { min-width: 0; padding: 5px 0; line-height: 20px; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; cursor: copy; }
+.ow-mr-name:hover { color: var(--text-primary); }
+/* Overrides the template: a small dot after the label (the tip names it). */
+.ow-mr-over { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--brand); vertical-align: 2px; }
+.ow-mr-tail { white-space: nowrap; }
+.ow-mr-hist { display: inline-flex; margin-left: 4px; color: var(--text-helper); vertical-align: -2px; }
+.ow-mr-v { grid-column: 2 / -1; min-width: 0; min-height: 30px; display: flex; align-items: center; gap: 2px var(--space-2); padding: 2px 0; }
+.ow-mr-v > .ow-bool, .ow-mr-v > .ow-pr-txt, .ow-mr-v > .ow-pr-none, .ow-mr-v > .ow-refs, .ow-mr-v > .ow-cell { min-height: 26px; display: inline-flex; align-items: center; min-width: 0; }
+.ow-mr-v > .ow-pr-txt { display: block; max-width: 100%; padding: 3px 0; line-height: 20px; white-space: pre-line; overflow-wrap: anywhere; }
+.ow-mr-v > .ow-refs { flex-wrap: wrap; gap: 4px 6px; }
+.ow-mr-v > .ow-perr { flex-basis: 100%; }
+.ow-mr-v:has(> .ow-perr) { flex-wrap: wrap; }
+/* A read-only row: the value as text, the short reason at the right edge (the whole on hover). */
+/* The reason gives way first: shortened with "…" (whole on hover), never over the value. */
+.ow-mr-lock { flex: 0 1000 auto; min-width: 3em; margin-left: auto; padding-left: var(--space-2); font-size: var(--ui-fs-xs); color: var(--text-placeholder); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ow-mr-v > :is(.ow-bool, .ui-sw) { flex: none; }
+.ow-mr-v > .ow-pr-txt { min-width: 4em; }
+/* The field: fills the value column (520 px at most; a long value the row);
+   revert and Reset keep their place beside it. */
+.ow-mr-v > :is(.ow-fld, .ow-pop-anchor, .ow-ref-ed, .ow-code-row, .ow-pbox, .ow-ped) { flex: 1 1 auto; min-width: 0; max-width: 520px; width: auto; margin: 0; }
+.ow-mr.full .ow-mr-v > :is(.ow-fld, .ow-pop-anchor, .ow-ref-ed, .ow-code-row) { max-width: none; }
+.ow-mr-v > .ow-pop-anchor > .ow-pbox { width: 100%; }
+.ow-mr-v > :is(.ow-mr-revert, .ow-link, .ow-tag) { flex: none; }
+.ow-mr-v > .ow-link { white-space: nowrap; font-size: var(--ui-fs-xs); }
+/* Quiet at rest (light fill, no edge); on hover and focus white with the brand edge and a soft ring. */
+.ow-mr :is(.ow-fld, .ow-pbox, .ow-code-peek) { display: flex; align-items: center; min-height: 26px; height: auto; padding: 0 var(--space-2); border: 1px solid transparent; border-radius: 6px; background: var(--layer-01); color: var(--text-primary); font: inherit; text-align: left; }
+.ow-mr .ow-pbox { gap: var(--space-2); min-width: 0; max-width: none; margin: 0; cursor: pointer; }
+.ow-mr .ow-pbox .tg { opacity: 1; color: var(--text-placeholder); }
+.ow-mr :is(.ow-fld, .ow-pbox, .ow-code-peek):hover, .ow-mr :is(.ow-fld, .ow-pbox, .ow-code-peek):focus-within, .ow-mr .ow-pbox:focus-visible { background: var(--bg); border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-bg); outline: 0; }
+.ow-mr .ow-fld { padding: 0; }
+.ow-fld-in { flex: 1 1 auto; min-width: 0; height: 24px; padding: 0 var(--space-2); border: 0; background: transparent; font: inherit; color: var(--text-primary); outline: 0; }
+.ow-fld-in.num { font-variant-numeric: tabular-nums; }
+.ow-fld-in::placeholder { color: var(--text-placeholder); opacity: 1; }
+textarea.ow-fld-in { height: auto; min-height: 24px; max-height: 164px; padding: 2px var(--space-2); line-height: 20px; resize: none; field-sizing: content; }
+.ow-fld.bad { border-color: var(--text-error); }
+.ow-fld:has(> .ow-perr:not([hidden])) { flex-wrap: wrap; }
+.ow-fld > .ow-perr { flex-basis: 100%; padding: 0 var(--space-2) 2px; }
+.ow-fld > .ow-perr[hidden] { display: none; }
+.ow-date-fld .ow-date-in { flex: 1 1 auto; min-width: 0; }
+.ow-date-fld { position: relative; }
+.ow-date-in.empty:not(:focus)::-webkit-datetime-edit { color: transparent; }
+.ow-date-ph { display: none; position: absolute; left: var(--space-2); top: 50%; transform: translateY(-50%); color: var(--text-placeholder); pointer-events: none; }
+.ow-date-fld:has(> .ow-date-in.empty:not(:focus)) > .ow-date-ph { display: block; }
+.ow-ref-fld .ow-ref-go-obj { cursor: pointer; }
+.ow-ref-fld .ow-ref-go-obj:hover { text-decoration: underline; text-underline-offset: 2px; }
+.ow-date-fld .ow-date-clear { flex: none; margin-right: var(--space-2); font-size: var(--ui-fs-xs); }
+.ow-date-fld .ow-date-clear[hidden] { display: none; }
+/* A reference: its objects as chips inside the field, × on each, "+ Add" on a list; a long list wraps inside. */
+.ow-ref-fld { flex-wrap: wrap; gap: 4px; padding: 2px !important; cursor: pointer; }
+.ow-ref-fld .ow-ref { height: 20px; padding: 0 6px; gap: 6px; font-size: var(--ui-fs-sm); cursor: default; }
+.ow-ref-fld .ow-ref-x .ic { width: 10px; height: 10px; }
+.ow-ref-fld .ow-fld-ph { padding: 0 6px; color: var(--text-placeholder); }
+/* One object: one line; a long name shortens inside its chip, the caret stays at the right. */
+.ow-ref-fld.one { flex-wrap: nowrap; }
+.ow-ref-fld.one .ow-ref { min-width: 0; flex: 0 1 auto; }
+.ow-ref-fld.one .ow-ref-go { flex: none; margin-left: auto; }
+.ow-ref-go { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; margin-left: auto; border: 0; border-radius: var(--radius-1); background: none; color: var(--text-placeholder); font-size: var(--ui-fs-xs); cursor: pointer; }
+.ow-ref-go.add { margin-left: 0; }
+.ow-ref-ed > .ow-ref-fld, .ow-mr .ow-ref-ed.open > .ow-ref-anchor { align-self: stretch; }
+.ow-ref-fld .ow-ref-go { opacity: 1; }
+/* Open: the same field, focused (no jump); the choice under it. */
+.ow-mr .ow-ref-field { min-height: 26px; margin: 0; width: 100%; padding: 2px; border: 1px solid var(--brand); border-radius: 6px; background: var(--bg); box-shadow: 0 0 0 3px var(--brand-bg); }
+.ow-mr .ow-ref-field .ow-ref { height: 20px; padding: 0 6px; }
+.ow-mr .ow-ref-field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.ow-mr .ow-ref-field .ow-ref-q { flex: 1 1 96px; min-width: 96px; width: auto; height: 20px; padding: 0 6px; }
+.ow-ref-go:hover { color: var(--text-primary); background: var(--layer-hover); }
+.ow-mr-v .ow-ref-open { opacity: 0; }
+.ow-mr-v .ow-ref:hover .ow-ref-open, .ow-mr-v .ow-ref-open:focus-visible { opacity: 1; }
+.ow-ref-ed.ro { display: flex; align-items: center; min-width: 0; }
+/* Formatted text: shown formatted (three lines); open, the editor with its toolbar in place. */
+.ow-mr .ow-fld.rich { display: block; padding: 3px var(--space-2); cursor: text; }
+.ow-mr .ow-fld.rich.empty { color: var(--text-placeholder); }
+.ow-rich-view { max-height: 60px; overflow: hidden; line-height: 20px; overflow-wrap: anywhere; }
+.ow-rich-view :is(p, ul, ol, h1, h2, h3, h4) { margin: 0; font-size: inherit; }
+.ow-rich-view :is(ul, ol) { padding-left: 20px; }
+.ow-mr .ow-fld.rich.open { padding: 0; overflow: hidden; background: var(--bg); border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-bg); cursor: auto; }
+.ow-rich.inline .ow-rich-area { min-height: 96px; }
+.ow-rich-hint { padding: 2px var(--space-3) 4px; font-size: var(--ui-fs-xs); color: var(--text-helper); }
+.ow-mr .ow-seg2 button { height: 24px; }
+.ow-mr .ow-bool { min-height: 26px; }
+/* Unsaved: a dot in the inset before the label, the field tinted; revert beside the value. */
+.ow-mr-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--dirty); }
+.ow-mr-l > .ow-mr-dot { position: absolute; left: -12px; top: 12px; }
+.ow-mr.chg .ow-mr-name { font-weight: 600; color: var(--text-primary); }
+.ow-mr.chg :is(.ow-fld, .ow-pbox, .ow-seg2, .ow-code-peek) { border-color: var(--dirty-line); background: var(--dirty-bg); }
+.ow-mr.chg .ui-sw { box-shadow: 0 0 0 2px var(--dirty); }
+.ow-mr.ow-nomatch { opacity: .6; }
+.ow-mr.ow-nomatch .ow-pr-nomatch { display: inline; flex: none; white-space: nowrap; }
+.ow-mr.err :is(.ow-fld, .ow-pbox) { border-color: var(--text-error); }
+/* By the mask's own width: one column under 760 px with labels up to 220 px;
+   under 600 px labels of about 130 px; under 420 px the label stands above its field. */
+@container owm (max-width: 759px) {
+  .ow-mg-all { grid-template-columns: minmax(140px, max-content) minmax(0, 1fr); }
+  .ow-mr-l { max-width: 220px; }
+}
+@container owm (max-width: 599px) {
+  .ow-mg-all { grid-template-columns: minmax(112px, max-content) minmax(0, 1fr); column-gap: var(--space-2); }
+  .ow-mr-l { max-width: max(112px, 28cqi); }
+  .ow-mr-name { -webkit-line-clamp: 3; line-clamp: 3; }
+}
+@container owm (max-width: 419px) {
+  .ow-mg-all { grid-template-columns: minmax(0, 1fr); }
+  .ow-mr-v { grid-column: 1 / -1; }
+  .ow-mr-l { max-width: none; min-height: 24px; }
+  .ow-mr-name { padding: 2px 0; }
+}
+/* The property tip (prop-tip.ts): the technical name at once on a name's hover. */
+.ow-ptip { position: fixed; z-index: 2147483000; max-width: 340px; padding: 6px 9px; border-radius: 6px; background: #1f2330; color: #fff; font-size: var(--ui-fs-xs); line-height: 16px; box-shadow: 0 6px 20px rgba(20, 24, 40, .18); pointer-events: none; }
+.ow-ptip[hidden] { display: none; }
+.ow-ptip-acc { font: 500 12px/18px var(--font-mono); color: #fff; overflow-wrap: anywhere; }
+.ow-ptip-cp { margin-left: 8px; font-weight: 600; color: #86efac; }
+.ow-ptip-cp.bad { color: #fca5a5; }
+.ow-ptip-meta { color: #c9cdd5; }
+.ow-ptip-help { margin-top: 3px; color: #c9cdd5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; white-space: pre-line; }
+.ow-ptip-hint { margin-top: 3px; color: #9aa1ad; }
+.ow-bar-prop, .ow-review-lbl { cursor: copy; }
+.ow-bar-prop:hover, .ow-review-lbl:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
+/* Code: one line at rest, the code view and editor when opened. */
+.ow-code-row { display: flex; align-items: center; gap: var(--space-1); width: 100%; min-width: 0; }
+/* In a row it shares the line with the row's lock (a read-only code row), not pushing it to a line of its own. */
+.ow-mr-v > .ow-code-row { flex: 1 1 0; width: auto; }
+.ow-code-peek { flex: 1 1 auto; max-width: 100%; border-color: var(--border-subtle); background: var(--layer-01); }
+.ow-code-peek .pt { font: 400 var(--ui-fs-sm) var(--font-mono); }
+.ow-code-open { width: 100%; min-width: 0; }
+.ow-code-open .ow-blk { margin-top: 0; }
+.ow-code-close { margin-top: var(--space-1); font-size: var(--ui-fs-xs); }
+/* Date and formatted text. */
+.ow-date-line { display: flex; align-items: center; gap: var(--space-2); }
+.ow-date-line > [hidden] { display: none; }
+.ow-date-in { width: 168px; }
+.ow-rich-pop { width: 560px; }
+.ow-rich-tools { display: flex; align-items: center; gap: 2px; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--border-subtle); background: var(--layer-01); }
+.ow-rich-btn { min-width: 26px; height: 24px; padding: 0 6px; border-radius: var(--radius-1); font: 600 var(--ui-fs-sm) var(--font-ui); color: var(--text-secondary); }
+.ow-rich-btn:hover, .ow-rich-btn[aria-pressed="true"] { background: var(--layer-hover); color: var(--text-primary); }
+.ow-rich-btn[data-cmd="Italic"] { font-style: italic; }
+.ow-rich-btn[data-cmd="Underline"] { text-decoration: underline; }
+.ow-rich-srcbtn { font: 400 var(--ui-fs-xs) var(--font-mono); }
+.ow-rich-area { min-height: 140px; max-height: 320px; overflow: auto; padding: var(--space-2) var(--space-3); line-height: 20px; outline: 0; }
+.ow-rich-area:focus-visible { box-shadow: inset 0 0 0 2px var(--brand); }
+.ow-rich-area p, .ow-rich-area ul, .ow-rich-area ol { margin: 0 0 var(--space-2); }
+/* Room for the bullets and numbers inside the box (the reset leaves lists no indent). */
+.ow-rich-area :is(ul, ol) { padding-left: 20px; }
+.ow-rich-area h1, .ow-rich-area h2, .ow-rich-area h3, .ow-rich-area h4 { margin: 0 0 var(--space-2); font-size: var(--ui-fs-base); font-weight: 600; }
+.ow-rich-src { min-height: 140px; margin: var(--space-2); width: calc(100% - 2 * var(--space-2)); font: 400 var(--ui-fs-sm) var(--font-mono); resize: vertical; }
+.ow-rich-area[hidden], .ow-rich-src[hidden] { display: none; }
+.ow-rich > .ow-perr { padding: 0 var(--space-3); }
+/* Stored markup the editor does not keep: named above the toolbar, before any edit. */
+.ow-rich-loss { display: flex; align-items: flex-start; gap: 6px; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-subtle); background: var(--dirty-tint); font-size: var(--ui-fs-xs); line-height: 16px; color: var(--ow-warn-ink); }
+.ow-rich-loss .ic { flex: none; margin-top: 2px; }
+/* The label note at the end of the mask. */
+.ow-mask-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); padding: var(--space-5) var(--ui-inset) 0; font-size: var(--ui-fs-xs); color: var(--text-helper); }
+.ow-mask-foot .ow-link { font-size: var(--ui-fs-xs); }
+/* Members of an input set or button group, under the header. */
+.ow-mem-list { display: flex; flex-direction: column; padding: 0 var(--ui-inset); max-width: 1120px; }
+.ow-mem { display: grid; grid-template-columns: minmax(140px, 240px) minmax(0, 1fr); column-gap: var(--space-3); align-items: center; min-height: 30px; border-bottom: 1px solid var(--border-subtle); }
+.ow-mem:last-child { border-bottom: 0; }
+.ow-mem-name { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; height: 28px; padding: 0 var(--space-1); margin-left: calc(-1 * var(--space-1)); border-radius: var(--radius-1); text-align: left; }
+.ow-mem-name:hover { background: var(--layer-hover); }
+.ow-mem-name .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
+.ow-mem-name .ty { flex: none; font-size: var(--ui-fs-xs); color: var(--text-helper); }
+.ow-mem-peek { display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: 28px; padding: 0 var(--space-2); border-radius: var(--radius-1); text-align: left; color: var(--text-secondary); }
+.ow-mem-peek:hover { background: var(--layer-hover); color: var(--text-primary); }
+.ow-mem-peek .lbl { flex: none; font-size: var(--ui-fs-xs); color: var(--text-helper); }
+.ow-mem-peek code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-fs-sm); }
+.ow-mem-peek .ic { flex: none; color: var(--text-placeholder); }
+.ow-mem-none { font-size: var(--ui-fs-xs); color: var(--text-placeholder); }
+.ow-mem-more { padding: var(--space-1) var(--ui-inset) 0; }
+@container ow (max-width: 719px) {
+  .ow-mem { grid-template-columns: minmax(0, 1fr); }
 }
 
 .crev-property-picker__count { padding: 5px 8px; color: var(--text-3, #6b7280); font-size: 10px; }

@@ -85,7 +85,18 @@ export interface BadgeInput {
   /** Badges in one tab strip share a group: when one of them must be a dot,
    *  all of them are, so the strip reads the same from tab to tab. */
   group?: number;
+  /** The badge shows as its tile now (the last pass made it `fit`). */
+  wasFit?: boolean;
+  /** Kept at or right of this x when pulled inside the viewport (a text-end
+   *  badge: the end of the text it follows). Past the edge it shortens its
+   *  name or shows as its tile instead. */
+  minLeft?: number;
+  /** Placed after the other badges (a label member's badge gives way to
+   *  the widget badges around it, which keep their corners). */
+  yields?: boolean;
 }
+/** Room a tile needs to spare around its full badge before it shows in full again. */
+export const STICKY_FIT = 16;
 export type Anchor = 'left' | 'right';
 /** fit: the badge shows its type tile only, to stay off text or controls.
  *  dot: no place fits even the tile, so it shrinks to a dot in the corner.
@@ -170,7 +181,8 @@ export function clearOf(natural: Box, obstacles: readonly Box[], clip: Box, othe
       { dx: text.left - TEXT_CLEARANCE - tile.right, dy: midY },
     );
   }
-  tiles.push(...sideOf(tile));
+  // Without text of its own, a tile moved sideways also stays on its host.
+  for (const c of sideOf(tile)) if (text || onHost(shift(tile, c.dx, c.dy))) tiles.push(c);
   for (const c of tiles) if (free(shift(tile, c.dx, c.dy))) return { ...c, fit: true };
   return null;
 }
@@ -180,6 +192,51 @@ function tileOf(natural: Box, anchor: Anchor, tileW: number = FIT_W): Box {
   return anchor === 'left'
     ? { top: natural.top, bottom: natural.top + FIT_H, left: natural.left, right: natural.left + tileW }
     : { top: natural.top, bottom: natural.top + FIT_H, right: natural.right, left: natural.right - tileW };
+}
+
+/** Size of a badge shown as its dot (content-overlay.css: .crev-label--dot .crev-stub). */
+export const DOT_W = 10;
+
+/** The dot form of a badge: in its anchor corner. */
+export function dotOf(natural: Box, anchor: Anchor): Box {
+  return anchor === 'left'
+    ? { top: natural.top, bottom: natural.top + DOT_W, left: natural.left, right: natural.left + DOT_W }
+    : { top: natural.top, bottom: natural.top + DOT_W, right: natural.right, left: natural.right - DOT_W };
+}
+
+/** Where a dot goes so it does not sit under or over a badge already placed:
+ *  where it is; else below the badge it meets, or along its rail past it
+ *  (away from its anchor corner), staying on its host and inside `area`.
+ *  A place clear of the obstacles (text, controls) too is preferred. Nothing
+ *  free: where it is. */
+export function placeDot(dot: Box, placed: readonly Box[], obstacles: readonly Box[], area: Box, host: Box, anchor: Anchor): { dx: number; dy: number } {
+  const ok = (b: Box) => inside(b, area) && b.left >= host.left && b.right <= host.right && b.bottom <= host.bottom;
+  const seen = new Set<string>();
+  const queue: Array<{ dx: number; dy: number }> = [{ dx: 0, dy: 0 }];
+  let fallback: { dx: number; dy: number } | null = null;
+  for (let n = 0; n < queue.length && n < 4 * MAX_STEPS; n++) {
+    const c = queue[n];
+    const b = shift(dot, c.dx, c.dy);
+    const hit = placed.find(p => overlaps(b, p));
+    if (!hit) {
+      if (ok(b) || (c.dx === 0 && c.dy === 0)) {
+        if (!obstacles.some(o => overlaps(b, o))) return c;
+        fallback ??= c;
+      }
+      continue;
+    }
+    const next = [
+      { dx: c.dx, dy: c.dy + hit.bottom + GAP - b.top },
+      anchor === 'left' ? { dx: c.dx + hit.right + GAP - b.left, dy: c.dy } : { dx: c.dx + hit.left - GAP - b.right, dy: c.dy },
+    ];
+    for (const m of next) {
+      const key = `${Math.round(m.dx)},${Math.round(m.dy)}`;
+      if (seen.has(key) || !ok(shift(dot, m.dx, m.dy))) continue;
+      seen.add(key);
+      queue.push(m);
+    }
+  }
+  return fallback ?? { dx: 0, dy: 0 };
 }
 
 /** Clear of one text box only (a tab's label). */
@@ -201,7 +258,8 @@ export function layoutBadges(items: readonly BadgeInput[], viewportWidth: number
   // Top first; on one line, from the anchor corner outwards.
   const along = (it: BadgeInput) => (it.anchor === 'left' ? it.natural.left : -it.natural.right);
   const order = items.map((_, i) => i).sort((a, b) =>
-    items[a].natural.top - items[b].natural.top || along(items[a]) - along(items[b]));
+    Number(!!items[a].yields) - Number(!!items[b].yields)
+    || items[a].natural.top - items[b].natural.top || along(items[a]) - along(items[b]));
   const out: Offset[] = items.map(() => ({ dx: 0, dy: 0 }));
   /** Each badge's offset after steps 1 and 2: where a dot goes. */
   const baseOff: Array<{ dx: number; dy: number }> = items.map(() => ({ dx: 0, dy: 0 }));
@@ -224,10 +282,15 @@ export function layoutBadges(items: readonly BadgeInput[], viewportWidth: number
     // 2. Horizontal viewport (and clip) edges.
     const minX = Math.max(GAP, (clip?.left ?? -Infinity) + GAP);
     const maxX = Math.min(viewportWidth - GAP, (clip?.right ?? Infinity) - GAP);
-    if (natural.left + dx < minX) dx += minX - natural.left;
+    // A label member's badge hanging from its corner is pulled in by its
+    // tile only: wider, it becomes the tile (step 3) rather than slide off
+    // its label.
+    const leftEdge = items[i].yields && anchor === 'right' ? natural.right - (items[i].tileW ?? FIT_W) : natural.left;
+    if (leftEdge + dx < minX) dx += minX - leftEdge;
     // A badge on the left edge is not pulled left of its host: it would sit
     // on the neighbour. Too wide for the space, it is cut at the right.
-    const leftStop = anchor === 'left' ? Math.max(minX, Math.min(host.left, natural.left)) : minX;
+    // A text-end badge is not pulled back over the text it follows either.
+    const leftStop = anchor === 'left' ? Math.max(minX, Math.min(host.left, natural.left), items[i].minLeft ?? -Infinity) : minX;
     if (natural.right + dx > maxX && natural.left + dx - (natural.right + dx - maxX) >= leftStop) dx -= natural.right + dx - maxX;
     let base = shift(natural, dx, dy);
     // Still past the right edge: a shorter name, when enough of it is left.
@@ -244,8 +307,21 @@ export function layoutBadges(items: readonly BadgeInput[], viewportWidth: number
     const near = grow(base, 40);
     const neighbourTexts = texts.filter((t, j): t is Box => j !== i && !!t && overlaps(t, near));
     const obstacles = [...(ownText ? [ownText] : []), ...neighbourTexts, ...(controls ?? [])];
-    if (obstacles.length > 0) {
+    // A label member's badge past its clip (its input view, the viewport)
+    // takes step 3 too: the tile, or the dot, rather than stick out.
+    if (obstacles.length > 0 || (items[i].yields && clip && !inside(base, clip))) {
       const area = clip ?? { top: 0, left: 0, bottom: Infinity, right: viewportWidth };
+      // A badge shown as its tile stays the tile until the full badge has
+      // STICKY_FIT to spare: a few pixels of resize do not flip its form.
+      if (items[i].wasFit && obstacles.some(o => overlaps(grow(base, STICKY_FIT), o))) {
+        const t = tileOf(base, anchor, items[i].tileW);
+        const inArea = inside(t, { ...area, top: Math.max(area.top, visibleTop) });
+        if (inArea && !obstacles.some(o => overlaps(t, o)) && !placed.some(o => overlaps(t, o))) {
+          placed.push(t);
+          out[i] = { dx: Math.round(dx), dy: Math.round(dy), fit: true };
+          continue;
+        }
+      }
       const off = clearOf(base, obstacles, { ...area, top: Math.max(area.top, visibleTop) }, placed, text, anchor, host, nameW, items[i].tileW);
       if (off) {
         const cut = off.squeeze != null && nameW != null ? { ...base, right: base.right - (nameW - off.squeeze) } : base;
@@ -254,8 +330,21 @@ export function layoutBadges(items: readonly BadgeInput[], viewportWidth: number
         out[i] = { dx: Math.round(dx + off.dx), dy: Math.round(dy + off.dy), ...(off.fit ? { fit: true } : {}), ...(name != null ? { squeeze: name } : {}) };
         continue;
       }
-      if (text) {
-        out[i] = base.top < visibleTop ? { dx: 0, dy: 0, hidden: true } : { dx: Math.round(dx), dy: Math.round(dy), dot: true };
+      // A small host's badge, or a corner badge on a taller host's lines
+      // (an input set member whose text fills it): the dot.
+      if (text || anchor === 'right') {
+        if (base.top < visibleTop) { out[i] = { dx: 0, dy: 0, hidden: true }; continue; }
+        // The dot is a badge like any other: it does not sit under one
+        // already placed (an input view's sub-badge over its member's
+        // corner), and later badges keep off it.
+        const area = clip ?? { top: 0, left: 0, bottom: Infinity, right: viewportWidth };
+        const dot = dotOf(base, anchor);
+        // A label member's dot may use its input view's width (its clip):
+        // BMP's label box can be narrower than the label's text.
+        const dotHost = items[i].yields && clip ? { ...host, right: Math.max(host.right, clip.right) } : host;
+        const off = placeDot(dot, placed, obstacles, { ...area, top: Math.max(area.top, visibleTop) }, dotHost, anchor);
+        placed.push(shift(dot, off.dx, off.dy));
+        out[i] = { dx: Math.round(dx + off.dx), dy: Math.round(dy + off.dy), dot: true };
         continue;
       }
     }
@@ -386,6 +475,24 @@ function textBox(host: Element): Box | undefined {
   return box;
 }
 
+/** The lines of `host`'s own text (not our badges') inside `near` (up to 32), each
+ *  grown by the gap, as obstacles. */
+function textLines(host: Element, near: Box): Box[] {
+  const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  const out: Box[] = [];
+  for (let n = walker.nextNode(); n && out.length < 32; n = walker.nextNode()) {
+    if (!n.textContent?.trim() || n.parentElement?.closest('.crev-label')) continue;
+    range.selectNodeContents(n);
+    for (const r of range.getClientRects()) {
+      if (!r.width || !r.height) continue;
+      const b: Box = { top: r.top, left: r.left, bottom: r.bottom, right: r.right };
+      if (overlaps(b, near)) out.push(grow(b, GAP));
+    }
+  }
+  return out;
+}
+
 /** The viewport, cut by the nearest ancestors of `host` that clip their
  *  content. Cached per pass by ancestor. */
 function clipBox(host: Element, vw: number, vh: number, cache: Map<Element, Box>): Box {
@@ -408,16 +515,19 @@ function clipBox(host: Element, vw: number, vh: number, cache: Map<Element, Box>
  *  badge must never sit on the widget's pencil, kebab or a button. */
 const CONTROLS = 'button, [role="button"], a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 const NEAR = 48;
+/** A control covering this share of its host or more is the host itself (a card that is one link). */
+const WHOLE_HOST = 0.8;
 function controlBoxes(host: Element, near: Box): Box[] {
   const area = grow(near, NEAR);
+  const hr = host.getBoundingClientRect();
   const out: Box[] = [];
   for (const el of host.querySelectorAll(CONTROLS)) {
     if (el.closest(OURS)) continue;
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) continue;
-    // A control that is most of the widget (a whole clickable card) is not
-    // an obstacle; the badge sits on it by design.
-    if (r.width * r.height > 12_000) continue;
+    // A control that is most of the widget (a whole clickable card, a small
+    // KPI tile that is one link) is not an obstacle; the badge sits on it by design.
+    if (r.width * r.height > 12_000 || r.width * r.height >= WHOLE_HOST * hr.width * hr.height) continue;
     const b: Box = { top: r.top, left: r.left, bottom: r.bottom, right: r.right };
     if (overlaps(b, area)) out.push(grow(b, GAP));
     if (out.length >= 16) break;
@@ -468,10 +578,102 @@ function revealPlaced(labels: readonly HTMLElement[]): void {
  *  puts every badge back in its corner, for before/after comparisons. */
 const isOff = () => document.documentElement.dataset.crevBadgeLayout === 'off';
 
+/** A label member's badge: at the end of the label's text line, not in a
+ *  corner of its box (a full-width label's corner is far from its text). Set
+ *  by content-input-members.ts; placed by the layout pass (`textEndHome`). */
+export const TEXT_END_CLASS = 'crev-label--text-end';
+
 /** A short host's corner tile hangs from the top-right corner; every other
- *  badge from the top-left edge. */
+ *  badge from the top-left edge (a text-end badge too: it grows away from
+ *  the text it follows). */
 export function labelAnchor(label: Element): Anchor {
+  if (label.classList.contains(TEXT_END_CLASS)) return 'left';
   return label.classList.contains('crev-label--edge') || label.classList.contains('crev-label--edge-inside') ? 'right' : 'left';
+}
+
+/** A text line's box is this much taller than its glyphs, above and below. */
+const LINE_INSET = 2;
+
+/** Space between the end of a label's text and its badge. */
+export const TEXT_END_GAP = 6;
+
+/** Text closer than this to the run before it on its line continues that run. */
+const RUN_GAP = 16;
+
+/** The text of a block as lines (top to bottom), each a list of runs (left
+ *  to right), from the client rects of its text. Rects that share most of
+ *  their height are one line; on a line, rects with less than RUN_GAP
+ *  between them are one run (a header's columns are separate runs). */
+export function linesOf(rects: readonly Box[]): Box[][] {
+  const lines: Box[][] = [];
+  for (const r of [...rects].sort((a, b) => a.top - b.top || a.left - b.left)) {
+    const mid = (r.top + r.bottom) / 2;
+    const line = lines.find(l => mid > l[0].top && mid < l[0].bottom);
+    if (line) line.push({ ...r }); else lines.push([{ ...r }]);
+  }
+  return lines.map(line => {
+    const runs: Box[] = [];
+    for (const r of line.sort((a, b) => a.left - b.left)) {
+      const last = runs[runs.length - 1];
+      if (last && r.left - last.right < RUN_GAP) {
+        last.right = Math.max(last.right, r.right);
+        last.top = Math.min(last.top, r.top);
+        last.bottom = Math.max(last.bottom, r.bottom);
+      } else runs.push({ ...r });
+    }
+    return runs;
+  });
+}
+
+/** Where a text-end badge goes: right after the first run of the first
+ *  line of the label's text that has room for the whole badge before the
+ *  next run or `right` (the label's or the visible area's right edge),
+ *  centred on that line; else after the first with room for its tile
+ *  (`minW`; the layout pass then shortens it). Null: no line has room (the
+ *  badge stays in the label's corner). Pure, for tests. */
+export function textEndHome(lines: readonly (readonly Box[])[], right: number, w: number, h: number, minW: number, blocks: readonly Box[] = []): { left: number; top: number } | null {
+  // Text in columns (a record header) has no one line to follow: corner.
+  if (lines.some(l => l.length > 1)) return null;
+  const at = (r: Box) => ({ left: Math.round(r.right + TEXT_END_GAP), top: Math.round((r.top + r.bottom) / 2 - h / 2) });
+  // Room after a line's text: up to `right`, or the first page control
+  // (`blocks`: a button beside the label) on that line.
+  const roomAfter = (run: Box): number => {
+    const spot = at(run);
+    const stop = Math.min(right, ...blocks.filter(b => b.left >= run.right && b.top < spot.top + h && b.bottom > spot.top).map(b => b.left - GAP));
+    return stop - spot.left;
+  };
+  const ends = lines.filter(l => l.length).map(l => l[0]);
+  const full = ends.find(r => roomAfter(r) >= w);
+  if (full) return at(full);
+  const tile = ends.find(r => roomAfter(r) >= minW);
+  return tile ? at(tile) : null;
+}
+
+/** The client rects of `host`'s own text (not our badges'), up to 64. */
+function textRects(host: Element): Box[] {
+  const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  const out: Box[] = [];
+  for (let n = walker.nextNode(); n && out.length < 64; n = walker.nextNode()) {
+    if (!n.textContent?.trim() || n.parentElement?.closest('.crev-label')) continue;
+    range.selectNodeContents(n);
+    for (const r of range.getClientRects()) if (r.width && r.height) out.push({ top: r.top, left: r.left, bottom: r.bottom, right: r.right });
+  }
+  return out;
+}
+
+/** An input set member's code mark beside the type square
+ *  (content-overlay.css: .crev-member-code, a 12px glyph and 4px padding each
+ *  side in the tile-only forms). */
+export const MEMBER_CODE_W = 20;
+
+/** What a badge's tile shows beside the type square: the linked-object
+ *  cap, or an input set member's code mark. A constant, not measured: the
+ *  dot hides the mark, and a tile measured from a dot would be placed too
+ *  narrow, then cover its neighbour once the mark shows again. */
+export function tileExtra(label: HTMLElement): number {
+  if (label.classList.contains('crev-label--linked')) return LINKED_CAP_W;
+  return label.querySelector('.crev-member-code') ? MEMBER_CODE_W : 0;
 }
 
 /** One read pass, then one write pass, over every floating badge in view. */
@@ -491,6 +693,8 @@ export function runBadgeLayout(): void {
   const strips = new Map<Element, number | null>();
   /** Badges of tabs outside the viewport, with their strip. */
   const offscreen: Array<[HTMLElement, number]> = [];
+  /** Per input: the offset of its home (a text-end badge's place after its text). */
+  const homes: Array<{ dx: number; dy: number }> = [];
   // Read pass.
   for (const label of labels) {
     const host = label.parentElement;
@@ -500,7 +704,7 @@ export function runBadgeLayout(): void {
     const r = label.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) { reset.push(label); continue; }
     const { dx, dy } = currentOffset(label);
-    const anchor = labelAnchor(label);
+    let anchor = labelAnchor(label);
     // A dot is measured at the badge's full size (kept from when it was
     // shown in full), anchored at the same corner.
     const dotted = label.classList.contains('crev-label--dot') || label.classList.contains('crev-label--fit');
@@ -512,7 +716,7 @@ export function runBadgeLayout(): void {
     const w = dotted ? Number(label.dataset.crevFullW) || r.width : r.width + (textW != null ? Math.max(0, textW - shownW) : 0);
     const ht = dotted ? Number(label.dataset.crevFullH) || r.height : r.height;
     if (!dotted) sizes.push([label, Math.round(w), Math.round(r.height)]);
-    const natural: Box = anchor === 'left'
+    let natural: Box = anchor === 'left'
       ? { top: r.top - dy, bottom: r.top - dy + ht, left: r.left - dx, right: r.left - dx + w }
       : { top: r.top - dy, bottom: r.top - dy + ht, left: r.right - dx - w, right: r.right - dx };
     const h = host.getBoundingClientRect();
@@ -522,10 +726,49 @@ export function runBadgeLayout(): void {
       if (group != null) offscreen.push([label, group]); else reset.push(label);
       continue;
     }
+    // A label member's badge goes after its text, on the line (TEXT_END_CLASS);
+    // with no line that has room, in the label's top-right corner. Its own
+    // text lines are obstacles, so a later move never puts it on them.
+    let home = { dx: 0, dy: 0 };
+    /** A text-end badge's right limit (the label, the input view): its clip's right edge. */
+    let textRight = Infinity;
+    /** Past a text-end badge's right limit, when only its tile has room there. */
+    let beyond: Box | null = null;
+    const textEnd = label.classList.contains(TEXT_END_CLASS);
+    const ownRects = textEnd ? textRects(host) : [];
+    const ownLines = linesOf(ownRects);
+    // The page's controls over the label's box (BMP draws a rich label over
+    // the button row beside it): neither its place nor a later move may cover them.
+    const widget = textEnd ? host.parentElement?.closest('[data-rid]') : null;
+    // Not the label itself (BMP can make the whole label a control): a box
+    // around the whole label is where the badge belongs, not an obstacle.
+    const encloses = (b: Box) => b.left <= h.left + 1 && b.right >= h.right - 1 && b.top <= h.top + 1 && b.bottom >= h.bottom - 1;
+    const overHost = widget ? controlBoxes(widget, h).filter(b => overlaps(b, h) && !encloses(b)) : [];
+    if (textEnd) {
+      // Inside the input view's own box (BMP's label box can be narrower
+      // than its text: a KPI card's "Unassessed") and the visible area.
+      const right = Math.min(widget?.getBoundingClientRect().right ?? h.right, clipBox(host, vw, vh, clips).right, vw) - GAP;
+      textRight = right + GAP;
+      const spot = textEndHome(ownLines, right, w, ht, FIT_W + tileExtra(label), overHost);
+      // Room for the tile only: what lies past the limit counts as taken, so
+      // the badge shows as its tile there rather than run past the input view.
+      if (spot && spot.left + w > right) beyond = { left: right + GAP, right: right + GAP + w, top: spot.top, bottom: spot.top + ht };
+      // No room after any line (a button right after the text): on the
+      // label's top edge, ending over the end of its first line (on the
+      // label: text running past the label's box does not take it along). Text in
+      // columns: the label's top-right corner, as on any other member.
+      const first = !spot && ownLines.length && ownLines.every(l => l.length === 1) ? ownLines[0][0] : null;
+      home = spot ? { dx: spot.left - natural.left, dy: spot.top - natural.top }
+        : { dx: Math.min(first ? first.right : h.right, h.right) - natural.right, dy: h.top - ht / 2 - natural.top };
+      if (!spot) anchor = 'right';
+      natural = shift(natural, home.dx, home.dy);
+    }
     const probeX = Math.min(vw - 1, Math.max(0, (natural.left + natural.right) / 2));
     const probeY = Math.max(0, natural.top + 1);
     const small = h.height <= SMALL_HOST;
-    const text = small ? textBox(host) : undefined;
+    // A text-end badge sits on its label's text box on purpose (after a line): its
+    // own lines are its obstacles (below), not the whole box.
+    const text = small && !textEnd ? textBox(host) : undefined;
     const controls = controlBoxes(host, natural);
     // A form field's badge must not cover the field's own caption (in a narrow form column the
     // caption reaches under the badge): its text counts like a control.
@@ -534,17 +777,33 @@ export function runBadgeLayout(): void {
       const cb = caption ? textBox(caption) : undefined;
       if (cb && overlaps(cb, grow(natural, NEAR))) controls.push(grow(cb, GAP));
     }
-    const group = text ? stripOf(host, strips) : undefined;
+    // A corner badge on a taller host (an input set member: a KPI tile, a
+    // text block) must not cover the host's own lines at its height either,
+    // nor be moved sideways onto them.
+    if (textEnd) {
+      // The whole width of the label: a badge moved sideways must not land on any of its text.
+      const near = { ...grow(natural, NEAR), left: h.left, right: h.right };
+      // Its own lines, wider by GAP but not taller: a badge centred on one
+      // line must not count as touching the line below (line boxes overlap
+      // by their leading).
+      const line = (l: Box): Box => ({ left: l.left - GAP, right: l.right + GAP, top: l.top + LINE_INSET, bottom: l.bottom - LINE_INSET });
+      controls.push(...ownRects.filter(l => overlaps(l, near)).map(line), ...overHost, ...(beyond ? [beyond] : []));
+    } else if (!small && anchor === 'right') controls.push(...textLines(host, { ...grow(natural, NEAR), left: h.left, right: h.right }));
+    const group = text && !textEnd ? stripOf(host, strips) : undefined;
+    homes.push(home);
     inputs.push({
       natural, host: h, anchor,
       ...(textW != null ? { textW } : {}),
-      ...(label.classList.contains('crev-label--linked') ? { tileW: FIT_W + LINKED_CAP_W } : {}),
+      ...(tileExtra(label) ? { tileW: FIT_W + tileExtra(label) } : {}),
       ...(group != null ? { group } : {}),
+      ...(label.classList.contains('crev-label--fit') ? { wasFit: true } : {}),
+      ...(textEnd && anchor === 'left' ? { minLeft: natural.left } : {}),
+      ...(textEnd ? { yields: true } : {}),
       visibleTop: probeY < vh ? visibleTopAt(probeX, probeY, host, pinned) : 0,
       ...(text ? { text } : {}),
       ...(controls.length ? { controls } : {}),
       // Always: a badge half above a clipping host's top is pulled inside.
-      clip: clipBox(host, vw, vh, clips),
+      clip: (c => (textRight < c.right ? { ...c, right: textRight } : c))(clipBox(host, vw, vh, clips)),
     });
     targets.push(label);
   }
@@ -560,7 +819,16 @@ export function runBadgeLayout(): void {
   // visible tabs are dots, else in full.
   const dotted = new Set(inputs.flatMap((it, i) => (it.group != null && offsets[i].dot ? [it.group] : [])));
   for (const [label, group] of offscreen) setOffset(label, { dx: 0, dy: 0, ...(dotted.has(group) ? { dot: true } : {}) });
-  targets.forEach((label, i) => setOffset(label, offsets[i]));
+  targets.forEach((label, i) => {
+    const o = offsets[i];
+    // A text-end badge in its label's corner hangs from the right, but its
+    // CSS place is the left: its tile or dot moves to the right end.
+    const it = inputs[i];
+    const fullW = it.natural.right - it.natural.left;
+    const shrink = label.classList.contains(TEXT_END_CLASS) && it.anchor === 'right'
+      ? (o.dot ? fullW - DOT_W : o.fit ? fullW - (it.tileW ?? FIT_W) : 0) : 0;
+    setOffset(label, { ...o, dx: Math.round(o.dx + homes[i].dx + shrink), dy: Math.round(o.dy + homes[i].dy) });
+  });
   // In the same write as their offsets: the first paint shows them placed.
   revealPlaced(labels);
 }

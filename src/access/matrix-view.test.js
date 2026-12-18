@@ -212,7 +212,9 @@ it('renders only the visible rows of a large catalogue', () => {
   expect(host.querySelectorAll('.mr').length).toBeLessThan(80);
   expect(host.querySelector('.mbody').style.height).toBe(34 + 620 * 28 + 'px');
   console.info(`[matrix bench] first render of 620 types x 25 roles in happy-dom: ${elapsed.toFixed(1)} ms`);
-  expect(elapsed).toBeLessThan(2000);
+  // The row count above is the guard. The time is a coarse backstop only: about 0.9 s alone,
+  // but 2 s was exceeded on Linux when the whole suite ran beside it.
+  expect(elapsed).toBeLessThan(6000);
 });
 
 it('clears the panel when its cell leaves the grid and explains an empty grid', () => {

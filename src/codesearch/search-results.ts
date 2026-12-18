@@ -12,6 +12,10 @@ import { runCodeSearch, type CodeSearchHit, type CodeSearchOptions, type CodeSea
 
 /** Rows shown at first and added by each "Show more". */
 export const PAGE_ROWS = 200;
+/** "Show all" is offered up to this many rows: about five pages of groups,
+ *  each a header and a few lines, drawn once by the keyed list; more than
+ *  that the window keeps paging and says to narrow the search. */
+export const SHOW_ALL_MAX = 1_000;
 /** A search asks for every row: the window pages through them itself. */
 export const ALL_ROWS = 1_000_000;
 
@@ -55,6 +59,15 @@ export class ResultList {
     this.shownRows += PAGE_ROWS;
     this.cache = null;
     if (this.outcome) this.outcome = { ...this.outcome, more: this.rows.length > this.shownRows };
+    return this.hits.length - before;
+  }
+
+  /** Every row, from the rows already here. Returns the rows added. */
+  showAll(): number {
+    const before = this.hits.length;
+    this.shownRows = Math.max(this.shownRows, this.rows.length);
+    this.cache = null;
+    if (this.outcome) this.outcome = { ...this.outcome, more: false };
     return this.hits.length - before;
   }
 

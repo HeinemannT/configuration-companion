@@ -32,9 +32,11 @@ import type { ObjectLabel } from '../../lib/messages';
 import { AccessMode, type AccessPrefs, type AccessSource } from './access-state';
 import type { AccessSubject } from '../../lib/types';
 import { codeIndexStore } from '../../lib/code-index-store';
-import { setIndexedCodeProps } from '../../lib/object-window-table';
+import { setIndexedCodeProps, typeLabel } from '../../lib/object-window-table';
+import { frameTitleHint } from '../../lib/editor-windows';
 import { watchWindowEnvironment } from '../../lib/window-environment';
 import { fromParent, postTitleToParent, postToParent } from '../../lib/frame-parent';
+import { onContextLost, showContextLostBar, watchExtensionContext } from '../../lib/context-lost';
 
 const OPEN_TIMEOUT_MS = 30_000;
 /** "Used by": a whole-workspace rref() scan; it can take minutes on a much-used object. */
@@ -196,6 +198,14 @@ const source: ObjectWindowSource = {
       { type: 'FETCH_PROPERTY_SCHEMA', className: type, environment }, { timeoutMs: OPEN_TIMEOUT_MS });
     if (res?.type !== 'PROPERTY_SCHEMA_RESULT' || !res.ok || !res.schema) throw new Error(res?.type === 'PROPERTY_SCHEMA_RESULT' && res.error ? res.error : NO_ANSWER);
     return res.schema;
+  },
+  // The stored property labels of this server: read again or removed.
+  async propertyLabels(action) {
+    if (!environment) return 'The window does not know its server yet';
+    const res = await sendRequestBounded<Msg<'PROPERTY_LABELS_RESULT'>>(
+      { type: 'PROPERTY_LABELS', action, environment }, { timeoutMs: OPEN_TIMEOUT_MS });
+    if (res?.type !== 'PROPERTY_LABELS_RESULT') return NO_ANSWER;
+    return res.ok ? undefined : res.error ?? NO_ANSWER;
   },
   // The objects a reference property allows for one object: read by the
   // service worker each time (the window keeps them for its rows).
@@ -422,6 +432,8 @@ function boot(): void {
     loadAllowed: (rid, prop, opts) => controller.loadAllowed(rid, prop, opts),
     referenceRow: (rid, prop) => controller.referenceRow(rid, prop),
     editReferences: (rid, prop, rids) => controller.editReferences(rid, prop, rids),
+    maskCode: (rid, prop) => controller.maskCode(rid, prop),
+    labels: action => controller.propertyLabels(action),
     revert: (rid, prop) => controller.revert(rid, prop),
     toggleReset: (rid, prop, base) => controller.toggleReset(rid, prop, base),
     discard: () => { void controller.discard(); },
@@ -484,7 +496,8 @@ function boot(): void {
       document.title = `${name} - Companion`;
       // The host titlebar follows the object shown; it changes only here,
       // once the window has really switched (a cancelled dirty guard keeps it).
-      postTitleToParent(`${obj.type || 'Object'} · ${name}`);
+      // "<name> · <type>" like every window; the IDs on hover.
+      postTitleToParent(`${name} · ${typeLabel(obj.type || '') || 'Object'}`, frameTitleHint({ ...obj, type: typeLabel(obj.type || '') }));
       // The hash follows in-frame navigation without reloading the frame,
       // so a reload of the frame reopens the object shown.
       const hash = `#${encodeURIComponent(obj.rid)}`;
@@ -579,6 +592,13 @@ function boot(): void {
   });
   layers.listen(document);
   installCheatSheetKey(() => ({ window: 'object', title: 'Object window: keyboard shortcuts' }));
+  // After an extension update the window cannot reach Companion: Reopen loads
+  // this page again (the new version) on the object it shows.
+  watchExtensionContext();
+  onContextLost(() => {
+    const at = controller.current ?? rid;
+    showContextLostBar(document, { ...(at ? { reopen: () => location.replace(`${location.pathname}?reopen=${Date.now()}#${encodeURIComponent(at)}`) } : {}) });
+  });
   postToParent({ type: 'CREV_FRAME_READY' });
 }
 

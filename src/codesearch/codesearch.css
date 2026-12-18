@@ -35,6 +35,8 @@ html, body { height: 100%; margin: 0; background: var(--bg); }
 .cs-scope { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: var(--space-2); font-size: var(--ui-fs-sm); }
 .cs-scope .sl { color: var(--text-helper); font-size: var(--ui-fs-xs); margin-right: 2px; }
 .cs-scope .gap { width: var(--space-3); }
+/* Fold instances sits at the row's end, with the filters; it wraps with them. */
+.cs-scope .cs-fold { margin-left: auto; }
 .cs-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px; background: var(--layer-01); color: var(--text-secondary); font-size: var(--ui-fs-sm); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .cs-chip:hover { background: var(--layer-hover); color: var(--text-primary); }
 .cs-chip.on { background: var(--brand-bg); color: var(--text-brand); box-shadow: inset 0 0 0 1px var(--brand-line); font-weight: 500; }
@@ -89,7 +91,8 @@ html, body { height: 100%; margin: 0; background: var(--bg); }
 .cs-tile .ic { width: 12px; height: 12px; stroke-width: 1.6; }
 
 /* ── summary ────────────────────────────────────────────────────── */
-.cs-sum { display: flex; align-items: center; gap: var(--space-3); min-height: 36px; padding: 0 var(--inset); color: var(--text-secondary); font-size: var(--ui-fs-sm); flex: none; white-space: nowrap; overflow: hidden; }
+/* The summary wraps rather than cutting off its controls when the window is narrow. */
+.cs-sum { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-3); row-gap: 4px; min-height: 36px; padding: 4px var(--inset); box-sizing: border-box; color: var(--text-secondary); font-size: var(--ui-fs-sm); flex: none; white-space: nowrap; overflow: hidden; }
 .cs-sum[hidden] { display: none; }
 .cs-sum b { color: var(--text-primary); font-weight: 600; }
 
@@ -161,7 +164,12 @@ html, body { height: 100%; margin: 0; background: var(--bg); }
 .cs-qcode { font: 400 12px var(--font-mono); color: var(--text-primary); }
 .cs-note { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-2) 0 var(--space-1); padding: 6px var(--space-3); border-radius: var(--radius-2); background: var(--layer-01); font-size: var(--ui-fs-sm); color: var(--text-secondary); flex-wrap: wrap; }
 .cs-note .ic { color: var(--text-helper); }
-.cs-note.cap { background: #fff8e1; }
+.cs-note.cap { background: #fff8e1; flex-wrap: nowrap; }
+.cs-note.cap .cs-cap-t { flex: 1; min-width: 0; }
+.cs-note.cap .cs-showall { flex: none; font-size: var(--ui-fs-sm); font-weight: 500; }
+/* The chips that narrow a capped result: their own row under the note. */
+.cs-narrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 var(--space-2); font-size: var(--ui-fs-sm); }
+.cs-narrow-l { color: var(--text-helper); font-size: var(--ui-fs-xs); margin-right: 2px; }
 .cs-note.cap .ic { color: #8e6a00; }
 .cs-note.err { background: var(--error-bg, #fff1f1); color: #8a1218; }
 .cs-note.err .ic { color: var(--support-error); }
@@ -179,6 +187,10 @@ html, body { height: 100%; margin: 0; background: var(--bg); }
 /* What was searched and how fresh the index is: never clipped, it wraps. */
 .cs-status .facts { display: flex; flex-wrap: wrap; column-gap: var(--space-3); row-gap: 2px; align-items: baseline; line-height: 16px; }
 .cs-status .facts .cov { color: var(--text-secondary); }
+/* A complete copy: one line, its parts joined by middle dots. */
+.cs-status .facts.one { column-gap: 6px; }
+.cs-status .facts .sep { color: var(--text-helper); }
+.cs-status .facts .acts { display: inline-flex; gap: 6px; margin-left: auto; white-space: nowrap; }
 .cs-status .keys { display: flex; gap: 12px; align-items: center; white-space: nowrap; overflow: hidden; }
 @media (max-width: 700px) { .cs-status .keys { display: none; } }
 .cs-seg { display: inline-flex; background: var(--layer-01); border-radius: var(--radius-2); padding: 2px; gap: 2px; }

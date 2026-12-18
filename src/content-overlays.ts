@@ -18,7 +18,7 @@ import { DISCOVERED_RIDS_CAP } from './lib/constants';
 import { BADGE_DESCRIPTION, COPY_KIND_FOR_MODIFIER, getModifier, type CopyKind } from './lib/namespace';
 import { objectName } from './content-object-name';
 import { clearOutlineColor, ensureFrame, removeFrame, setOutlineColor } from './content-outline';
-import { PLACING_CLASS, placeNewBadges } from './content-badge-layout';
+import { PLACING_CLASS, placeNewBadges, TEXT_END_CLASS } from './content-badge-layout';
 import { applyCurrent, clearCurrent, markCurrent } from './content-current';
 import { copyIdentity } from './content-copy';
 import { sendToSW } from './lib/content-port';
@@ -35,7 +35,14 @@ export interface AdditionalOverlayTarget extends OverlayPresentation {
   element: Element;
   rid: string;
   propertyTarget?: CascadeTarget;
+  /** Extra wiring of the new badge (input view members: click to code). */
+  decorate?: (label: HTMLElement) => void;
 }
+
+/** Badges of elements joined through React or configuration rather than a
+ *  RID on the element (edit page fields, input view members). Each sync
+ *  re-checks them against the current join; a stale one is removed. */
+export const JOINED_LABEL_CLASSES: readonly string[] = ['crev-edit-field-label', 'crev-input-member-label'];
 
 const labelPropertyTargets = new WeakMap<HTMLElement, CascadeTarget>();
 
@@ -232,6 +239,9 @@ function applyCompactMode(label: HTMLElement, host: HTMLElement): void {
     return;
   }
   label.classList.remove('crev-label--compact');
+  // A text-end badge (a label member) is not bound to its label's width: the
+  // layout pass gives it the room after the text, as a pill or as its tile.
+  if (label.classList.contains(TEXT_END_CLASS)) return;
   const hostW = host.clientWidth;
   // The stub alone: the sub-badges on the rail beside it may run past the
   // host (the layout pass keeps them in the viewport).
@@ -372,7 +382,7 @@ export function syncOverlays(s: ContentState, additionalTargets: readonly Additi
       label.remove();
       continue;
     }
-    if (label.classList.contains('crev-edit-field-label')) {
+    if (JOINED_LABEL_CLASSES.some(c => label.classList.contains(c))) {
       const target = additionalByElement.get(label.parentElement);
       if (!target || target.rid !== label.getAttribute('data-crev-label')) {
         const parent = label.parentElement;
@@ -424,7 +434,7 @@ export function syncOverlays(s: ContentState, additionalTargets: readonly Additi
   });
 
   // Write pass: apply DOM changes
-  for (const { element, rid, labelClassName, visualType, placement, compact, propertyTarget } of newElements) {
+  for (const { element, rid, labelClassName, visualType, placement, compact, propertyTarget, decorate } of newElements) {
     const enrichment = s.enrichments.get(rid);
     const presentation = { labelClassName, visualType, placement, compact } satisfies OverlayPresentation;
     const color = getTypeColor(resolvedOverlayType(enrichment?.type, presentation));
@@ -436,6 +446,7 @@ export function syncOverlays(s: ContentState, additionalTargets: readonly Additi
     setOutlineColor(element as HTMLElement, color, enrichment?.type ?? visualType);
 
     const label = createIdentityLabel(s, rid, presentation, propertyTarget);
+    decorate?.(label);
 
     // Every badge hangs on the top-left edge of its outline, half above the
     // line, its sub-badges beside it on one rail (content-overlay.css), so
@@ -444,8 +455,10 @@ export function syncOverlays(s: ContentState, additionalTargets: readonly Additi
     // they keep a tile on the top-right corner, half outside
     // (.crev-label--edge), and the layout pass keeps it off their text.
     const elHeight = (element as HTMLElement).offsetHeight;
-    if (placement !== 'inline-start' && (
-      labelClassName === 'crev-edit-field-label'
+    // A text-end badge (a label member) is placed after its text by the
+    // layout pass, from the label's top-left: no corner class.
+    if (placement !== 'inline-start' && !label.classList.contains(TEXT_END_CLASS) && (
+      (labelClassName && JOINED_LABEL_CLASSES.includes(labelClassName))
       || element.tagName === 'A'
       || (elHeight > 0 && elHeight <= 26)
     )) {
@@ -551,6 +564,8 @@ export function flushFit(): void {
   const fluid = labels.filter(l => l.dataset.crevCompact !== 'true');
   for (const l of labels) if (l.dataset.crevCompact === 'true') l.classList.add('crev-label--compact');
   for (const l of fluid) l.classList.remove('crev-label--compact');
+  // Text-end badges: their form is the layout pass's (see applyCompactMode).
+  fluid.splice(0, fluid.length, ...fluid.filter(l => !l.classList.contains(TEXT_END_CLASS)));
   const tooWide = fluid.map(l => {
     const hostW = l.parentElement!.clientWidth;
     const stubW = l.querySelector<HTMLElement>('.crev-stub')?.offsetWidth ?? l.offsetWidth;

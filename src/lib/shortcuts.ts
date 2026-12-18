@@ -131,7 +131,7 @@ export const SHORTCUTS = d({
   'code.complete': { keys: ['Ctrl+Space'], scope: 'code', label: 'Show completions', inText: true, by: 'codemirror' },
   'code.undo': { keys: ['Mod+Z'], scope: 'code', label: 'Undo', inText: true, by: 'codemirror' },
   'code.redo': { keys: ['Mod+Y'], mac: ['Mod+Shift+Z'], scope: 'code', label: 'Redo', inText: true, by: 'codemirror' },
-  'codeRef.open': { keys: ['F12'], scope: 'code-ref', label: 'Open the reference at the caret in the object window', inText: true },
+  'codeRef.open': { keys: ['F12'], scope: 'code-ref', label: 'Open the reference at the caret (in the Extended Code editor: its code, beside this window)', inText: true },
   'codeRef.peek': { keys: ['Alt+F12', 'Mod+Click'], scope: 'code-ref', label: 'Show the code of the reference below its line', inText: true },
 
   // Extended Code editor.

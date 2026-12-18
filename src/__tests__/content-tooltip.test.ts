@@ -112,7 +112,7 @@ describe('rich object popover', () => {
     showTooltipForElement(state, label, '124');
     const rows = [...tooltip.querySelectorAll('.crev-tt-cprow')].map(r => [r.querySelector('.crev-tt-k')?.textContent, r.querySelector('.crev-tt-v')?.textContent]);
     expect(rows).toEqual([['ID', 'issue_tpl'], ['Instance ID', '716'], ['RID', '124'], ['Reference', 'ceiss.716']]);
-    expect(tooltip.querySelector('.crev-tt-legend')?.textContent).toBe('ClickIDShiftRIDAltInstance IDCtrlReference');
+    expect(tooltip.querySelector('.crev-tt-legend')?.textContent).toBe('Clickcopy IDShiftRIDAltInstance IDCtrlReference');
   });
 
   it('has one hint row and no hover texts except on the header icon buttons', () => {
@@ -120,7 +120,7 @@ describe('rich object popover', () => {
     showTooltipForElement(state, label, '123');
     const legends = tooltip.querySelectorAll('.crev-tt-legend');
     expect(legends.length).toBe(1);
-    expect(legends[0]?.textContent).toBe('ClickIDShiftRIDCtrlReference');
+    expect(legends[0]?.textContent).toBe('Clickcopy IDShiftRIDCtrlReference');
     const titled = [...tooltip.querySelectorAll('[title]')];
     expect(titled.length).toBeGreaterThan(0);
     expect(titled.every(el => el.classList.contains('crev-tt-open') && el.hasAttribute('aria-label'))).toBe(true);
@@ -163,6 +163,32 @@ describe('hover card placement', () => {
     expect(p.side).toBe('right');
     expect(overlapsAnchor(p, a)).toBe(false);
     expect(p.top).toBeGreaterThanOrEqual(8);
+  });
+
+  it('keeps off the badge\'s element: above a member label whose badge sits on its text (Assessment, "Missing: …")', () => {
+    // A 1000 x 60 label, the badge after its text on the first line.
+    const target = box(300, 40, 1000, 60);
+    const badge = box(304, 520, 170, 20);
+    // Below the badge would cover the label's text.
+    expect(overlapsAnchor(placeCard(badge, W, H, VW, VH), target)).toBe(true);
+    const p = placeCard(badge, W, H, VW, VH, target);
+    expect(p.side).toBe('above');
+    expect(overlapsAnchor(p, target)).toBe(false);
+    expect(p.top + H).toBeLessThanOrEqual(300);
+  });
+
+  it('keeps off a button: below it when there is no room above', () => {
+    const target = box(40, 200, 120, 36);
+    const badge = box(30, 200, 90, 20);
+    const p = placeCard(badge, W, H, VW, VH, target);
+    expect(p.side).toBe('below');
+    expect(p.top).toBeGreaterThanOrEqual(76);
+  });
+
+  it('a big element (a whole widget) is not worth leaving: the card stays at its badge', () => {
+    const target = box(100, 40, 1200, 690);
+    const badge = box(400, 600, 90, 20);
+    expect(placeCard(badge, W, H, VW, VH, target)).toEqual(placeCard(badge, W, H, VW, VH));
   });
 
   it('scrolls the card in a tiny viewport instead of leaving it', () => {

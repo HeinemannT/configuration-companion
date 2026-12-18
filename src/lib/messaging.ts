@@ -12,6 +12,7 @@
 
 import type { InspectorMessage } from './types';
 import { log } from './logger';
+import { noteRuntimeFailure } from './context-lost';
 
 /** Which window (side panel) or profile (a page in its own tab) this page
  *  belongs to. The worker routes the page's requests with it; it is set once
@@ -28,8 +29,9 @@ function routed(msg: InspectorMessage): InspectorMessage {
  *  don't need a response (OPEN_EDITOR, TOGGLE_FAVORITE, navigation, etc.). */
 export function sendFireForget(msg: InspectorMessage): void {
   try {
-    chrome.runtime.sendMessage(routed(msg)).catch(e => log.swallow('messaging:sendFireForget', e));
+    chrome.runtime.sendMessage(routed(msg)).catch(e => { noteRuntimeFailure(e); log.swallow('messaging:sendFireForget', e); });
   } catch (e) {
+    noteRuntimeFailure(e);
     log.swallow('messaging:sendFireForgetOuter', e);
   }
 }
@@ -44,6 +46,7 @@ export async function sendRequest<R extends InspectorMessage = InspectorMessage>
   try {
     return await chrome.runtime.sendMessage(routed(msg)) as R | undefined;
   } catch (e) {
+    noteRuntimeFailure(e);
     log.swallow('messaging:sendRequest', e);
     return undefined;
   }
@@ -101,6 +104,7 @@ export async function sendRequestBounded<R extends InspectorMessage = InspectorM
       ]);
     } catch (cause) {
       if (cause instanceof RuntimeRequestError) throw cause;
+      noteRuntimeFailure(cause);
       throw new RuntimeRequestError(
         cause instanceof Error ? cause.message : 'Extension service worker unavailable',
         'runtime',

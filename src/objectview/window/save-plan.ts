@@ -28,6 +28,7 @@
  * Pure: no DOM, no chrome.*. The port is supplied by the caller.
  */
 
+import { isBuiltinKey } from '../../lib/builtin-properties';
 import type { FullObject, PropValue, ValueKind } from '../../lib/object-read';
 import { buildChangesPayload, paneValueEquals } from '../../lib/pane-edit';
 import { findPropDef } from '../../lib/pane-schema';
@@ -112,7 +113,12 @@ export function splitCustom(entries: ReadonlyArray<{ prop: string; entry: Custom
 export function planSave(
   items: readonly DraftItem[],
   objects: Readonly<Record<string, FullObject>>,
-  opts: { itemId?: (rid: string, definition: string, item: string) => string | undefined } = {},
+  opts: {
+    itemId?: (rid: string, definition: string, item: string) => string | undefined;
+    /** A code property the property mask edits (its type's schema says an
+     *  editable code field) beyond the table's code blocks. */
+    maskCode?: (rid: string, prop: string) => boolean;
+  } = {},
 ): ObjectPlan[] {
   const byRid = new Map<string, DraftItem[]>();
   for (const it of items) byRid.set(it.rid, [...(byRid.get(it.rid) ?? []), it]);
@@ -135,12 +141,16 @@ export function planSave(
       if (entry.kind === 'custom') {
         // A custom property may be absent from the read (not set); the
         // service worker decides whether it may be written.
-        if (!isCustomKey(prop) || entry.definition !== prop || !isEditKind(entry.valueKind)) { plan.rejected.push({ prop, reason: NOT_EDITABLE }); continue; }
+        // Custom by definition RID; a built-in property of the mask by its
+        // name (never name or ID: their own route), checked again by the
+        // worker against Configuration Studio's rule.
+        const keyOk = isCustomKey(prop) || (isBuiltinKey(prop) && entry.accessor === prop);
+        if (!keyOk || entry.definition !== prop || !isEditKind(entry.valueKind)) { plan.rejected.push({ prop, reason: NOT_EDITABLE }); continue; }
         custom.push({ prop, entry });
         continue;
       }
       if (!Object.hasOwn(obj.props, prop)) { plan.rejected.push({ prop, reason: NOT_IN_READ }); continue; }
-      const how = editability(obj, prop);
+      const how = editability(obj, prop) ?? (obj.props[prop].kind === 'code' && opts.maskCode?.(rid, prop) ? { route: 'code' as const } : null);
       if (!how || (entry.kind === 'reset' && how.route !== 'props')) { plan.rejected.push({ prop, reason: NOT_EDITABLE }); continue; }
       plan.opened[prop] = entry.base;
       if (how.route === 'identity' && entry.kind === 'value') identity.push({ prop, entry });

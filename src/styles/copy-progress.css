@@ -1,9 +1,15 @@
 /* Progress of the local code copy (lib/copy-progress.ts), shared by the code
  * search window and the Atlas page. Load after ui.css and with mark.css
- * (the mark's eyes). Light theme only; tokens from tokens.css. The mark
- * rides the leading edge of the bar and bobs while it reads; it rests while
- * the server is waited for. Transforms and opacity only, except the
- * indeterminate band; nothing moves under reduced motion. */
+ * (the mark's eyes). Light theme only; tokens from tokens.css.
+ *
+ * The three steps (listing, reading, writing) sit above the bar: the one that
+ * runs now has a soft halo that breathes, a step done is filled and the rule
+ * to the next one fills behind it. The bar fills by transform; when the code
+ * is gone through place by place it is split into one part per place, the
+ * part being listed breathes and the part being read fills. The mark rides
+ * the leading edge of the bar and bobs while it reads; it rests while the
+ * server is waited for. Transforms and opacity only; under reduced motion
+ * nothing moves and every state still shows by its fill and colour. */
 
 .crev-cp { --cp: 0; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius-2); background: var(--bg); font: 400 var(--ui-fs-sm, 12px)/16px var(--font-ui); color: var(--text-secondary); font-variant-numeric: tabular-nums; container: crev-cp / inline-size; }
 .crev-cp[hidden] { display: none; }
@@ -20,22 +26,63 @@
   .crev-cp-title { flex: 1; }
   .crev-cp-facts { order: 3; flex-basis: 100%; }
 }
+/* Narrower still: the steps keep their dots, only the running one its word (the others on hover). */
+@container crev-cp (max-width: 240px) {
+  .crev-cp-step:not([aria-current]) .crev-cp-step-t { display: none; }
+}
 
-/* The track leaves room above it for the mark, which sits on the bar. */
-.crev-cp-track { position: relative; height: 6px; margin: 16px 9px 2px; border-radius: var(--radius-round); background: var(--brand-bg); box-shadow: inset 0 0 0 1px var(--brand-line); }
-.crev-cp-fill { position: absolute; inset: 0 auto 0 0; display: block; width: calc(var(--cp) * 100%); border-radius: inherit; background: var(--brand); transition: width 600ms var(--ease-default, ease); }
-.crev-cp-rider { position: absolute; bottom: 3px; left: calc(var(--cp) * 100%); width: 18px; height: 18px; margin-left: -9px; transition: left 600ms var(--ease-default, ease); pointer-events: none; }
+/* ── the steps: a dot each, a rule between them that runs from dot to dot.
+ * Same inset as the bar below, so both start and end on one line. ── */
+.crev-cp-steps { display: flex; align-items: center; margin: 4px 9px 0; padding: 0; list-style: none; font-size: var(--ui-fs-xs, 11px); line-height: 16px; color: var(--text-helper); }
+.crev-cp-step { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.crev-cp-step + .crev-cp-step { flex: 1; }
+.crev-cp-rule { position: relative; flex: 1; min-width: 12px; height: 2px; margin-left: 6px; border-radius: 1px; background: var(--border-subtle); overflow: hidden; }
+.crev-cp-rule > i { position: absolute; inset: 0; display: block; background: var(--brand); transform-origin: 0 50%; transform: scaleX(0); transition: transform 480ms var(--ease-default, ease); }
+.crev-cp-dot { position: relative; flex: none; width: 8px; height: 8px; box-sizing: border-box; border: 1.5px solid var(--border-strong); border-radius: 50%; background: var(--bg); transition: background-color 240ms ease, border-color 240ms ease; }
+.crev-cp-dot::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; background: var(--brand); opacity: 0; transform: scale(.4); pointer-events: none; }
+.crev-cp-step-t { overflow: hidden; text-overflow: ellipsis; }
+.crev-cp-step[data-state="done"] .crev-cp-dot { border-color: var(--brand); background: var(--brand); }
+.crev-cp-step[data-state="now"] .crev-cp-dot,
+.crev-cp-step[data-state="wait"] .crev-cp-dot { border-color: var(--brand); background: var(--brand); }
+.crev-cp-step[data-state="now"] .crev-cp-step-t,
+.crev-cp-step[data-state="wait"] .crev-cp-step-t,
+.crev-cp-step[data-state="stop"] .crev-cp-step-t { color: var(--text-primary); font-weight: 600; }
+.crev-cp-step[data-state="now"] .crev-cp-dot::after { animation: crev-cp-halo 1.8s ease-out infinite; }
+/* Held back by the load governor: the dot is hollow and still. */
+.crev-cp-step[data-state="wait"] .crev-cp-dot { background: var(--bg); }
+.crev-cp-step[data-state="stop"] .crev-cp-dot { border-color: var(--text-helper); background: var(--text-helper); }
+/* The rule into a step fills as that step starts (the steps run in order). */
+.crev-cp-step[data-state]:not([data-state="todo"]) .crev-cp-rule > i { transform: scaleX(1); }
+.crev-cp-step[data-state="stop"] .crev-cp-rule > i { background: var(--text-helper); }
+
+/* ── the bar; the track leaves room above it for the mark ── */
+.crev-cp-track { position: relative; height: 6px; margin: 16px 9px 2px; border-radius: var(--radius-round); background: var(--brand-bg); box-shadow: inset 0 0 0 1px var(--brand-line); container-type: inline-size; }
+.crev-cp-fill { position: absolute; inset: 0; display: block; border-radius: inherit; background: var(--brand); transform-origin: 0 50%; transform: scaleX(var(--cp)); transition: transform 600ms var(--ease-default, ease); }
+.crev-cp-rider { position: absolute; bottom: 3px; left: 0; width: 18px; height: 18px; margin-left: -9px; transform: translateX(calc(var(--cp) * 100cqw)); transition: transform 600ms var(--ease-default, ease); pointer-events: none; }
 .crev-cp-rider svg { display: block; width: 18px; height: 18px; transform-origin: 50% 100%; }
 .crev-cp[data-run="on"]:not([data-wait]) .crev-cp-rider svg { animation: crev-cp-bob 900ms ease-in-out infinite alternate; }
 /* Waiting for the server: the mark sits still and looks back at the page. */
 .crev-cp[data-wait] .crev-cp-rider svg { transform: translateY(1px) rotate(-6deg); transition: transform 300ms ease-out; }
-.crev-cp[data-wait] .crev-cp-fill { opacity: .55; }
-.crev-cp[data-run="off"] .crev-cp-fill { background: var(--text-helper); }
+.crev-cp[data-wait] .crev-cp-fill,
+.crev-cp[data-wait] .crev-cp-part > i { opacity: .55; }
+.crev-cp[data-run="off"] .crev-cp-fill,
+.crev-cp[data-run="off"] .crev-cp-part > i { background: var(--text-helper); }
 
 /* The total is not known yet: a band runs along the track and the mark
  * paces with it. */
-.crev-cp[data-run="on"]:not([data-known]) .crev-cp-fill { width: 28%; animation: crev-cp-band 1.6s ease-in-out infinite alternate; transition: none; }
+.crev-cp[data-run="on"]:not([data-known]) .crev-cp-fill { right: auto; width: 28%; transform: none; animation: crev-cp-band 1.6s ease-in-out infinite alternate; transition: none; }
 .crev-cp[data-run="on"]:not([data-known]) .crev-cp-rider { animation: crev-cp-pace 1.6s ease-in-out infinite alternate; transition: none; }
+
+/* Place by place: one part per place, 2px apart, each its own small track. */
+.crev-cp-parts { position: absolute; inset: 0; display: none; gap: 2px; }
+.crev-cp[data-parts] .crev-cp-parts { display: flex; }
+.crev-cp[data-parts] .crev-cp-fill { display: none; }
+.crev-cp[data-parts] .crev-cp-track { background: none; box-shadow: none; }
+.crev-cp-part { position: relative; flex: 1; min-width: 0; border-radius: var(--radius-round); background: var(--brand-bg); box-shadow: inset 0 0 0 1px var(--brand-line); overflow: hidden; }
+.crev-cp-part > i { position: absolute; inset: 0; display: block; background: var(--brand); transform-origin: 0 50%; transform: scaleX(var(--pf, 0)); transition: transform 600ms var(--ease-default, ease); }
+/* The place that is listed: its part breathes, as its size is not known yet. */
+.crev-cp-part[data-state="now"]:not([data-known]) > i { transform: scaleX(1); opacity: .25; animation: crev-cp-breathe 1.6s ease-in-out infinite alternate; }
+.crev-cp[data-wait] .crev-cp-part[data-state="now"]:not([data-known]) > i { animation: none; }
 
 .crev-cp-line { min-height: 16px; color: var(--text-secondary); overflow-wrap: anywhere; }
 
@@ -48,14 +95,28 @@
   to { transform: translateX(257%); }
 }
 @keyframes crev-cp-pace {
-  from { left: 14%; }
-  to { left: 86%; }
+  from { transform: translateX(14cqw); }
+  to { transform: translateX(86cqw); }
+}
+@keyframes crev-cp-halo {
+  from { opacity: .35; transform: scale(.4); }
+  to { opacity: 0; transform: scale(1); }
+}
+@keyframes crev-cp-breathe {
+  from { opacity: .15; }
+  to { opacity: .45; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .crev-cp-fill, .crev-cp-rider, .crev-cp-rider svg { transition: none; }
+  .crev-cp-fill, .crev-cp-rider, .crev-cp-rider svg, .crev-cp-rule > i, .crev-cp-dot, .crev-cp-part > i { transition: none; }
   .crev-cp[data-run="on"] .crev-cp-rider svg,
   .crev-cp[data-run="on"]:not([data-known]) .crev-cp-fill,
-  .crev-cp[data-run="on"]:not([data-known]) .crev-cp-rider { animation: none; }
-  .crev-cp[data-run="on"]:not([data-known]) .crev-cp-rider { left: 0; }
+  .crev-cp[data-run="on"]:not([data-known]) .crev-cp-rider,
+  .crev-cp-step[data-state="now"] .crev-cp-dot::after,
+  .crev-cp-part[data-state="now"]:not([data-known]) > i { animation: none; }
+  /* Still: the unknown total shows as a quiet full band, the running step as a ring. */
+  .crev-cp[data-run="on"]:not([data-known]) .crev-cp-fill { width: auto; right: 0; opacity: .3; }
+  .crev-cp[data-run="on"]:not([data-known]) .crev-cp-rider { transform: none; }
+  .crev-cp-step[data-state="now"] .crev-cp-dot { box-shadow: 0 0 0 3px var(--brand-line); }
+  .crev-cp-part[data-state="now"]:not([data-known]) > i { opacity: .3; }
 }

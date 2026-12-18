@@ -12,6 +12,7 @@ import type { ObjectRootPayload } from '../../lib/object-window';
 import { DATED_NOTE, type AllowedObjects, type DefinitionFacts, type TypePropertySchema } from '../../lib/property-schema';
 import { ObjectWindowView, type ViewHandlers } from '../window/view';
 import { ObjectWindowController, type ObjectWindowSource } from '../window/controller';
+import { ALLOWED_MISSES_STORED } from '../window/reference-edit';
 import { mockChromeStorage } from '../../lib/__tests__/chrome-mock';
 import { ALLOWED, DEF, ITEMS, schema as fixtureSchema } from '../../lib/__tests__/fixtures/property-fields';
 
@@ -73,7 +74,7 @@ async function mount(opts: { obj?: FullObject; schema?: TypePropertySchema; allo
   return { root, controller, allowedObjects, handlers };
 }
 
-const row = (root: HTMLElement, key: string) => root.querySelector<HTMLElement>(`.ow-pr2[data-key="${key}"]`)!;
+const row = (root: HTMLElement, key: string) => root.querySelector<HTMLElement>(`.ow-mr[data-key="${key}"]`)!;
 const search = (root: HTMLElement, key: string) => row(root, key).querySelector<HTMLInputElement>('input.ow-ref-q');
 const chips = (root: HTMLElement, key: string) => [...row(root, key).querySelectorAll<HTMLElement>('.ow-ref-chip')].map(c => c.dataset.rid);
 const options = (root: HTMLElement, key: string) => [...row(root, key).querySelectorAll<HTMLElement>('.ow-ref-opt')];
@@ -85,7 +86,7 @@ const choose = (root: HTMLElement, key: string, name: string) => mouse(options(r
 const type = (input: HTMLInputElement, text: string) => { input.value = text; input.dispatchEvent(new Event('input')); };
 
 async function open(root: HTMLElement, key: string): Promise<void> {
-  row(root, key).querySelector<HTMLElement>('.ow-ref-box')!.click();
+  row(root, key).querySelector<HTMLElement>('.ow-ref-fld')!.click();
   await flush();
 }
 
@@ -95,19 +96,36 @@ beforeEach(() => {
 });
 
 describe('the closed reference row', () => {
-  it('shows the chips with name, ID and open arrow, and the edit affordance', async () => {
+  it('is a field of chips: name and ID, × where the value may lose it, "+ Add" on a list', async () => {
     const { root } = await mount();
     const r = row(root, DEF.regions);
     expect(r.classList.contains('can')).toBe(true);
     expect(chips(root, DEF.regions)).toEqual([SUPPLIER]);
-    expect(r.querySelector('.ow-ref-go')?.getAttribute('aria-label')).toBe('Edit Relevant regions');
-    expect(r.querySelector('.ow-ref-chip .ow-ref-open')).not.toBeNull();
+    expect(r.querySelector('.ow-ref-fld .ow-ref-go')?.getAttribute('aria-label')).toBe('Add to Relevant regions');
+    expect(r.querySelector('.ow-ref-go')?.textContent).toBe('Add');
+    expect(r.querySelector('.ow-ref-chip .ow-ref-x')).not.toBeNull();
+    // No arrow taking room in the chip: its name opens the object.
+    expect(r.querySelector('.ow-ref-chip .ow-ref-open')).toBeNull();
+    expect(search(root, DEF.regions)).toBeNull();
+    // One object: a caret, not "Add".
+    expect(row(root, DEF.owner).querySelector('.ow-ref-go')?.getAttribute('aria-label')).toBe('Choose Owner');
+  });
+
+  it('× on a chip stages the list without it, the editor stays closed', async () => {
+    const { root, controller, allowedObjects } = await mount();
+    row(root, DEF.regions).querySelector<HTMLButtonElement>('.ow-ref-chip .ow-ref-x')!.click();
+    // The allowed objects are read first (the change is checked against them).
+    await flush();
+    expect(allowedObjects).toHaveBeenCalledTimes(1);
+    expect(controller.dirtyCount).toBe(1);
+    expect(chips(root, DEF.regions)).toEqual([SUPPLIER]);
+    expect(row(root, DEF.regions).querySelector('.ow-ref-del')).not.toBeNull();
     expect(search(root, DEF.regions)).toBeNull();
   });
 
-  it('the open arrow navigates and does not open the editor', async () => {
+  it('a chip\'s name opens its object and does not open the editor', async () => {
     const { root, handlers, allowedObjects } = await mount();
-    row(root, DEF.owner).querySelector<HTMLButtonElement>('.ow-ref-chip .ow-ref-open')!.click();
+    row(root, DEF.owner).querySelector<HTMLElement>('.ow-ref-chip .ow-ref-nm')!.click();
     expect(handlers.navigate).toHaveBeenCalledWith(ALICE);
     expect(search(root, DEF.owner)).toBeNull();
     expect(allowedObjects).not.toHaveBeenCalled();
@@ -117,7 +135,7 @@ describe('the closed reference row', () => {
     const { root } = await mount({ refHandlers: false });
     for (const def of [DEF.owner, DEF.regions]) {
       expect(row(root, def).classList.contains('can')).toBe(false);
-      expect(row(root, def).querySelector('.ow-ref-box, input')).toBeNull();
+      expect(row(root, def).querySelector('.ow-ref-fld, input')).toBeNull();
     }
   });
 });
@@ -140,7 +158,7 @@ describe('opening', () => {
   it('while reading: the current chips and one quiet line', async () => {
     let answer!: (a: AllowedObjects) => void;
     const { root } = await mount({ allowed: () => new Promise(res => { answer = res; }) });
-    row(root, DEF.regions).querySelector<HTMLElement>('.ow-ref-box')!.click();
+    row(root, DEF.regions).querySelector<HTMLElement>('.ow-ref-fld')!.click();
     expect(row(root, DEF.regions).querySelector('.ow-ref-pop')?.textContent).toContain('Reading the allowed objects…');
     expect(chips(root, DEF.regions)).toEqual([SUPPLIER]);
     expect(row(root, DEF.regions).querySelector('.ow-ref-x')).toBeNull();
@@ -157,7 +175,10 @@ describe('opening', () => {
     });
     await open(root, DEF.regions);
     const pop = row(root, DEF.regions).querySelector<HTMLElement>('.ow-ref-pop')!;
-    expect(pop.textContent).toContain('Expression failed');
+    // One plain line; the server's text only on hover.
+    expect(pop.textContent).toContain('The choices could not be read.');
+    expect(pop.textContent).not.toContain('Expression failed');
+    expect(pop.querySelector<HTMLElement>('.ow-ref-fail')?.title).toBe('Expression failed');
     fail = false;
     [...pop.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Try again')!.click();
     await flush();
@@ -165,11 +186,18 @@ describe('opening', () => {
     expect(names(root, DEF.regions)).toHaveLength(3);
   });
 
-  it('no allowed objects: says so', async () => {
+  it('no allowed objects while the row holds some: read-only, the held ones not marked as no longer allowed', async () => {
+    // Measured on DEV: an input view's inputSet reads no input set at all.
     const { root } = await mount({ allowed: async () => ({ items: [] }) });
     await open(root, DEF.regions);
-    expect(row(root, DEF.regions).querySelector('.ow-ref-pop')?.textContent).toContain('This property allows no objects for this object.');
-    expect(options(root, DEF.regions)).toHaveLength(0);
+    const r = row(root, DEF.regions);
+    expect(search(root, DEF.regions)).toBeNull();
+    expect(r.classList.contains('can')).toBe(false);
+    // The reason on the lock's hover; the row keeps its height.
+    expect(r.querySelector('.ow-mr-lock')?.getAttribute('title')).toBe(ALLOWED_MISSES_STORED);
+    expect(r.querySelector('.ow-preason')).toBeNull();
+    expect(r.querySelector('.ow-ref-out')).toBeNull();
+    expect(chips(root, DEF.regions)).toEqual([SUPPLIER]);
   });
 
   it('too many allowed objects: the row is read-only with the reason', async () => {
@@ -178,7 +206,7 @@ describe('opening', () => {
     const r = row(root, DEF.regions);
     expect(search(root, DEF.regions)).toBeNull();
     expect(r.classList.contains('can')).toBe(false);
-    expect(r.querySelector('.ow-preason')?.textContent).toBe('The list is too long to choose from here');
+    expect(r.querySelector('.ow-mr-lock')?.getAttribute('title')).toBe('The list is too long to choose from here');
     expect(chips(root, DEF.regions)).toEqual([SUPPLIER]);
   });
 });
@@ -194,7 +222,7 @@ describe('one object', () => {
     expect(chips(root, DEF.owner)).toEqual([BOB]);
     const r = row(root, DEF.owner);
     expect(r.classList.contains('chg')).toBe(true);
-    r.querySelector<HTMLButtonElement>('.ow-pr-a .ui-ibtn')!.click();
+    r.querySelector<HTMLButtonElement>('.ow-mr-v .ow-mr-revert')!.click();
     expect(controller.dirtyCount).toBe(0);
     expect(chips(root, DEF.owner)).toEqual([ALICE]);
   });
@@ -213,7 +241,7 @@ describe('one object', () => {
     expect(names(blank.root, DEF.owner)).toEqual(['Not set', 'Alice', 'Bob']);
     choose(blank.root, DEF.owner, 'Not set');
     expect(blank.controller.dirtyCount).toBe(1);
-    expect(row(blank.root, DEF.owner).querySelector('.ow-ref-box .ow-pr-none')?.textContent).toBe('Not set');
+    expect(row(blank.root, DEF.owner).querySelector('.ow-ref-fld .ow-fld-ph')?.textContent).toBe('Not set');
 
     const strict = await mount({ schema: await ownerSchema({ configClass: 'ReferenceMethodConfig', multiselect: false, allowBlank: false, hasExpression: true }) });
     await open(strict.root, DEF.owner);
@@ -302,7 +330,7 @@ describe('stored objects no longer allowed', () => {
     await open(root, DEF.regions);
     const chip = row(root, DEF.regions).querySelector<HTMLElement>(`.ow-ref-chip[data-rid="${SUPPLIER}"]`)!;
     expect(chip.classList.contains('ow-ref-out')).toBe(true);
-    expect(chip.title).toBe('No longer one of the allowed objects');
+    expect(chip.title.split('\n').pop()).toBe('No longer one of the allowed objects');
     expect(names(root, DEF.regions)).toEqual(['Customer onboarding', 'Partner onboarding']);
     chip.querySelector<HTMLButtonElement>('.ow-ref-x')!.click();
     expect(chips(root, DEF.regions)).toEqual([CUSTOMER]);
@@ -337,26 +365,29 @@ describe('the staged look and the dated note', () => {
     expect(all.map(c => c.querySelector('.ow-ref-mk')?.textContent)).toEqual(['+', '+', '−']);
     expect(all.map(c => (c.classList.contains('ow-ref-add') ? 'add' : c.classList.contains('ow-ref-del') ? 'del' : ''))).toEqual(['add', 'add', 'del']);
     expect(r.textContent).not.toContain(DATED_NOTE);
-    r.querySelector<HTMLButtonElement>('.ow-pr-a .ui-ibtn')!.click();
+    r.querySelector<HTMLButtonElement>('.ow-mr-v .ow-mr-revert')!.click();
     expect(controller.dirtyCount).toBe(0);
     expect(row(root, DEF.regions).querySelector('.ow-ref-mk, .ow-ref-note')).toBeNull();
   });
 
   it('a historical property carries a clock after its name and no sentence, closed or open', async () => {
     const { root } = await mount();
-    const kind = row(root, DEF.regions).querySelector<HTMLElement>('.ow-pr-l .ow-kind.hist');
-    expect(kind?.title).toContain('historical');
-    expect(kind?.querySelector('.ow-kind-h')).not.toBeNull();
-    expect(row(root, DEF.regions).querySelectorAll('.ow-pr-l .ow-kind')).toHaveLength(1);
+    const clock = row(root, DEF.regions).querySelector<HTMLElement>('.ow-mr-l .ow-mr-hist');
+    expect(clock).not.toBeNull();
+    // Named on the label's quick tip.
+    expect(JSON.parse(row(root, DEF.regions).querySelector<HTMLElement>('.ow-mr-name')!.dataset.ptip!).notes).toContain('Historical');
+    expect(row(root, DEF.regions).querySelectorAll('.ow-mr-l .ow-mr-hist')).toHaveLength(1);
     expect(row(root, DEF.regions).textContent).not.toContain(DATED_NOTE);
     await open(root, DEF.regions);
     expect(row(root, DEF.regions).textContent).not.toContain(DATED_NOTE);
   });
 
-  it('every row names its kind with a glyph before the name', async () => {
+  it('no kind glyph before the name: the kind is on the label\'s hover', async () => {
     const { root } = await mount();
-    expect(row(root, DEF.regions).querySelector<HTMLElement>('.ow-pr-l .ow-kind')?.title).toMatch(/^List of references/);
-    expect(row(root, DEF.owner).querySelector<HTMLElement>('.ow-pr-l .ow-kind')?.title).toMatch(/^User or group/);
+    expect(row(root, DEF.regions).querySelector('.ow-mr-l .ow-kind')).toBeNull();
+    const tip = (k: string) => JSON.parse(row(root, k).querySelector<HTMLElement>('.ow-mr-name')!.dataset.ptip!) as { kind: string };
+    expect(tip(DEF.regions).kind).toBe('List of references');
+    expect(tip(DEF.owner).kind).toBe('User or group');
   });
 
   it('a list emptied reads "Not set" with the removed objects struck through', async () => {
@@ -364,24 +395,24 @@ describe('the staged look and the dated note', () => {
     await open(root, DEF.regions);
     choose(root, DEF.regions, 'Supplier onboarding');
     press(search(root, DEF.regions)!, 'Escape');
-    const box = row(root, DEF.regions).querySelector<HTMLElement>('.ow-ref-box')!;
-    expect(box.querySelector('.ow-pr-none')?.textContent).toBe('Not set');
+    const box = row(root, DEF.regions).querySelector<HTMLElement>('.ow-ref-fld')!;
+    expect(box.querySelector('.ow-fld-ph')?.textContent).toBe('Not set');
     expect(chips(root, DEF.regions)).toEqual([SUPPLIER]);
     expect(box.querySelector('.ow-ref-chip')?.classList.contains('ow-ref-del')).toBe(true);
   });
 });
 
 describe('one editor at a time; other rows unchanged', () => {
-  it('opening a reference editor closes an open text editor and the other way round', async () => {
+  it('the text fields stay fields while a reference editor is open; moving into one closes it', async () => {
     const { root } = await mount();
-    row(root, DEF.note).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    expect(row(root, DEF.note).querySelector('input.ow-ped-in')).not.toBeNull();
     await open(root, DEF.regions);
-    expect(row(root, DEF.note).querySelector('input.ow-ped-in')).toBeNull();
     expect(search(root, DEF.regions)).not.toBeNull();
-    row(root, DEF.note).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
+    const note = row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-fld-in')!;
+    expect(note).not.toBeNull();
+    note.focus();
+    await flush();
     expect(search(root, DEF.regions)).toBeNull();
-    expect(row(root, DEF.note).querySelector('input.ow-ped-in')).not.toBeNull();
+    expect(row(root, DEF.note).querySelector('input.ow-fld-in')).not.toBeNull();
   });
 
   it('a list item row keeps its choice menu', async () => {

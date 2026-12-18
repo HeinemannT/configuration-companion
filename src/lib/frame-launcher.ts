@@ -25,6 +25,9 @@ export interface LaunchFrameOptions {
   resourceKey?: string;
   replaceExisting?: boolean;
   activation?: FrameActivation;
+  /** Editor windows only: opened from the editor window with this frame id;
+   *  the page uses the other editor window (or opens a second one). */
+  beside?: string;
   /** Mount directly on this tab. Highest-priority targeting — used when
    *  the source is a content script (the user just clicked on this tab,
    *  mount where they clicked). */
@@ -89,6 +92,7 @@ export async function launchFrame(opts: LaunchFrameOptions): Promise<FrameMountD
       resourceKey: opts.resourceKey,
       replaceExisting: opts.replaceExisting,
       activation: opts.activation,
+      ...(opts.beside ? { beside: opts.beside } : {}),
     });
     if (response?.type === 'FRAME_MOUNT_RESULT') return response.disposition;
     // Compatibility floor for a content script from just before an extension

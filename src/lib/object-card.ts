@@ -46,6 +46,11 @@ export interface ObjectCardData {
   /** Show the badge's click-modifier legend under the rows (the in-page
    *  card; the editor's BID hover has no badge to click). */
   showCopyLegend?: boolean
+  /** What a click on the badge does, when it is not the copy scheme (an
+   *  input set member opens its code): key and words, in the legend's place. */
+  legend?: ReadonlyArray<readonly [string, string]>
+  /** Leave out the ID row when the title already is the ID (no name). */
+  hideRepeatedId?: boolean
   /** The read of this object failed (the reason). The type line then says "could not be read"
    *  with the reason and Retry, never a type-like "Unknown". */
   unread?: string
@@ -106,6 +111,7 @@ function copyRow(
 function identityRows(
   identity: { rid?: string; businessId?: string; templateBusinessId?: string; type?: string },
   onCopy?: (kind: CopyKind) => Promise<boolean>,
+  skipId?: string,
 ): HTMLElement[] {
   const ident = { rid: identity.rid ?? '', ...identity }
   const id = resolveCopyKind(ident, 'id')
@@ -113,19 +119,26 @@ function identityRows(
   const rid = resolveCopyKind(ident, 'rid')
   const reference = resolveCopyKind(ident, 'reference')
   return [
-    copyRow('id', id.label, id.text, onCopy),
+    skipId && id.text === skipId ? null : copyRow('id', id.label, id.text, onCopy),
     instance ? copyRow('instance', 'Instance ID', instance, onCopy) : null,
     copyRow('rid', rid.label, rid.text, onCopy),
     copyRow('reference', reference.label, reference.text, onCopy),
   ].filter((row): row is HTMLElement => row !== null)
 }
 
-/** The card's one hint line: what each badge click copies. The Instance ID
- *  entry only where the card has an Instance ID row. The badge keys (Space,
- *  Alt+Enter, F8…) are in the `?` cheat sheet, not on the card. */
-function legend(withInstance: boolean): HTMLElement {
+/** The badge's copy scheme in the legend's words: a plain click copies the ID. */
+export function copyLegendEntries(withInstance: boolean): ReadonlyArray<readonly [string, string]> {
+  return copyLegend(undefined, withInstance).map(([key, what]) => [key, key === 'Click' ? 'copy ID' : what] as const)
+}
+
+/** The card's one hint line: what a click on the badge does, always in the
+ *  same place (under the rows) and form (key, then what it does). By default
+ *  the copy scheme; the Instance ID entry only where the card has an
+ *  Instance ID row. The badge keys (Space, Alt+Enter, F8…) are in the `?`
+ *  cheat sheet, not on the card. */
+function legend(entries: ReadonlyArray<readonly [string, string]>): HTMLElement {
   return h('div', { class: 'crev-tt-legend', 'aria-label': 'Badge clicks' },
-    ...copyLegend(undefined, withInstance).map(([key, what]) =>
+    ...entries.map(([key, what]) =>
       h('span', { class: what === 'Instance ID' ? 'crev-tt-lg crev-tt-lg--instance' : 'crev-tt-lg' }, h('kbd', null, key), what)),
   )
 }
@@ -219,8 +232,11 @@ export function buildObjectCard(data: ObjectCardData, actions: ObjectCardActions
     const display = displayedIdentity()
     nameEl.textContent = name || display.primary || '(unnamed)'
     actionBar.replaceChildren(...headActions)
-    body.replaceChildren(...identityRows({ rid: data.rid, businessId, templateBusinessId, type: data.type }, actions.onCopy))
-    if (data.showCopyLegend) body.append(legend(!!distinctInstanceId({ rid: data.rid ?? '', businessId, templateBusinessId })))
+    // The title shows the ID when there is no name: no second row repeating it.
+    const titleId = data.hideRepeatedId && !name ? display.primary : undefined
+    body.replaceChildren(...identityRows({ rid: data.rid, businessId, templateBusinessId, type: data.type }, actions.onCopy, titleId))
+    if (data.legend) body.append(legend(data.legend))
+    else if (data.showCopyLegend) body.append(legend(copyLegendEntries(!!distinctInstanceId({ rid: data.rid ?? '', businessId, templateBusinessId }))))
     roving()
     if (card.isConnected) fitCardLegend(card)
   }

@@ -3,9 +3,10 @@
  * The code search window with a complete local copy: opening it, searching,
  * "Used in code", switching filters, leaving it open and opening it again
  * send nothing that reaches the server (no index sync, no live search, no
- * keep-alive port that would hold the change feed). The footer says when the
- * copy was made and offers Refresh and Remove copy; only Refresh asks the
- * worker to update it.
+ * keep-alive port that would hold the change feed). The footer is one line:
+ * the copy's date, how many of its objects were searched, Update copy and
+ * Copy details (Remove copy inside); only Update copy asks the worker to
+ * update it.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { IndexedObject } from '../../lib/code-index-store';
@@ -100,8 +101,11 @@ describe('a window with a complete copy', () => {
   it('three searches, a filter change and 60 s idle send nothing', async () => {
     await typeSearch('today');
     expect(shown()).toBe(2);
-    // The result line names the copy as the footer does.
-    expect(document.querySelector('.cs-status .cov')?.textContent).toMatch(/^Searched 3 objects with code \(copy from 13 Nov, 14:02\) in \d+\.\d s\.$/);
+    // One line in Atlas's words: the copy's date and how many of its objects
+    // were searched; the search's time and the longer sentence on hover.
+    const cov = document.querySelector<HTMLElement>('.cs-status .cov')!;
+    expect(cov.textContent).toBe('Searched 3 objects in the copy from 13 Nov 14:02');
+    expect(cov.title).toMatch(/^Searched 3 objects with code \(copy from 13 Nov, 14:02\) in \d+\.\d s\.$/);
     await typeSearch('0.2');
     expect(shown()).toBe(1);
     await typeSearch('calculate');
@@ -127,13 +131,18 @@ describe('a window with a complete copy', () => {
     expect(serverBound()).toEqual([]);
   });
 
-  it('the footer says when the copy was made and offers Refresh and Remove copy', async () => {
+  it('the footer is one line: the copy, what was searched, Update copy and Copy details (Remove copy is inside)', async () => {
+    const line = () => document.querySelector('.cs-status .facts')?.textContent;
     const idx = () => document.querySelector('.cs-status .idx')?.textContent;
     const links = () => [...document.querySelectorAll<HTMLButtonElement>('.cs-status .facts button')];
-    expect(idx()).toBe('Searching the copy from 13 Nov, 14:02.');
-    expect(links().map(b => b.textContent)).toEqual(expect.arrayContaining(['Refresh', 'Remove copy']));
-    // Refresh is the one thing that asks the worker to update the copy.
-    links().find(b => b.textContent === 'Refresh')!.click();
+    expect(document.querySelectorAll('.cs-status .facts')).toHaveLength(1);
+    expect(line()).toBe('Searched 3 objects in the copy from 13 Nov 14:02Update copy·Copy details');
+    // The actions keep together at the right, so a wrapped line never starts with a dot.
+    expect(document.querySelector('.cs-status .facts .acts')?.textContent).toBe('Update copy·Copy details');
+    expect(links().map(b => b.textContent)).toEqual(['Update copy', 'Copy details']);
+    expect(idx()).toBeUndefined();
+    // Update copy is the one thing that asks the worker to update the copy.
+    links().find(b => b.textContent === 'Update copy')!.click();
     await settle();
     expect(sent.filter(m => m.type === 'CODE_INDEX_SYNC')).toEqual([expect.objectContaining({ user: true })]);
     // While it runs: progress and Stop; searches still use the copy.
@@ -144,12 +153,16 @@ describe('a window with a complete copy', () => {
     expect(sent.at(-1)?.type).toBe('CODE_INDEX_CANCEL');
     deliver({ type: 'CODE_INDEX_STATUS', status: status({ stopped: true }) });
     await settle();
-    expect(idx()).toBe('Searching the copy from 13 Nov, 14:02. The refresh was stopped; the copy is unchanged.');
+    expect(line()).toBe('Searched 3 objects in the copy from 13 Nov 14:02The last update was stopped; the copy is unchanged.Update copy·Copy details');
     const later = new Date(2026, 10, 13, 16, 30).getTime();
     deliver({ type: 'CODE_INDEX_STATUS', status: status({ syncedAt: later, version: 5 }) });
     await settle();
-    // A refresh confirmed the copy as of its own time.
-    expect(idx()).toBe('Searching the copy, checked 13 Nov, 16:30.');
+    // Atlas's date: the last update's.
+    expect(document.querySelector('.cs-status .cov')?.textContent).toBe('Searched 3 objects in the copy from 13 Nov 16:30');
+    // Remove copy is inside Copy details.
+    links().find(b => b.textContent === 'Copy details')!.click();
+    await settle();
+    expect([...document.querySelectorAll('.cs-cp button')].map(b => b.textContent)).toContain('Remove copy');
   });
 
   it('closing and opening it again sends nothing to the server', async () => {

@@ -17,18 +17,33 @@
  * this object just before, each once; a list may also keep the objects it
  * holds now). Values are encoded with the EC
  * guards; one `change()` per property. The window cannot widen any of this.
+ *
+ * Built-in properties are addressed by name: written only when the type's
+ * description lists the field, Configuration Studio edits it
+ * (builtin-properties.ts `classifyBuiltin`: visible in its property sheet,
+ * not computed, not identity, not plumbing, of a measured value form), the
+ * accessor is its own and the kind matches. Code is never written here (the
+ * code route saves it); a list the object read does not hold is refused.
  */
 
 import type { BmpClient } from './bmp-client';
 import {
-  allowedSourceOf, builtinNamesOf, classifyModel, clearLine, encodeCustomValue, changeLine, HISTORICAL_CUSTOM_WRITES, isEditKind, isReferenceKind,
-  LIST_ITEMS_MAX, MAX_CUSTOM_CHANGES, ownValue, REASON_TEXT, REFERENCE_CLASSES, SCRIPT_HEAD, VALID_TYPE_NAME,
-  type AllowedObjects, type AllowedSource, type CustomChange, type DefinitionFacts, type ListItem, type TypePropertySchema,
+  ABSENT, allowedSourceOf, builtinNamesOf, classifyModel, clearLine, encodeCustomValue, changeLine, HISTORICAL_CUSTOM_WRITES, isEditKind, isReferenceKind,
+  LIST_ITEMS_MAX, MAX_CUSTOM_CHANGES, ownValue, REASON_TEXT, REFERENCE_CLASSES, SCRIPT_HEAD, storedValue, VALID_TYPE_NAME,
+  type AllowedObjects, type AllowedSource, type CustomChange, type DefinitionFacts, type FieldDescription, type ListItem, type PropertyModel, type ReadShape, type TypePropertySchema,
 } from './property-schema';
+import { isCalendarDate } from './calendar-date';
+import { BUILTIN_REASON, builtinField, builtinReferenceSource, classifyBuiltin, fieldConditions, fieldKey, IDENTITY, inMask, isBuiltinKey } from './builtin-properties';
+import { enumsFor } from './enum-catalogue';
 import { SCRIPT_LIMITS } from './script-kinds';
 
+/** A built-in code property is saved through the code route (SAVE_PROPERTY). */
+export const BUILTIN_CODE_ROUTE = 'Code is saved with the code editor';
+/** A built-in list the object read does not hold. */
+export const BUILTIN_UNREAD = 'Its current value cannot be read back, so it is not changed here';
+
 export type SchemaClient = Pick<BmpClient, 'fetchTypeFieldDescriptions' | 'readFullObjects' | 'readListItems' | 'sessionEpoch'>
-  & Partial<Pick<BmpClient, 'readListItemSets'>>;
+  & Partial<Pick<BmpClient, 'readListItemSets' | 'fetchEnumCatalogue'>>;
 
 const VALID_TYPE = VALID_TYPE_NAME;
 
@@ -38,7 +53,7 @@ const VALID_TYPE = VALID_TYPE_NAME;
 export const GATE_SCHEMA_MAX_AGE_MS = 10 * 60_000;
 
 interface CachedSchema { load: Promise<TypePropertySchema>; at: number }
-interface ClientCache { epoch: number; byType: Map<string, CachedSchema> }
+interface ClientCache { epoch: number; byType: Map<string, CachedSchema>; enums?: Promise<Record<string, string[]>> }
 const caches = new WeakMap<object, ClientCache>();
 
 function cacheOf(client: SchemaClient): ClientCache {
@@ -49,6 +64,19 @@ function cacheOf(client: SchemaClient): ClientCache {
     caches.set(client, c);
   }
   return c;
+}
+
+/** The enum constants of the server (one type catalogue read per
+ *  connection; a failed read is tried again next time). */
+function enumCatalogue(client: SchemaClient, signal?: AbortSignal): Promise<Record<string, string[]>> | undefined {
+  if (!client.fetchEnumCatalogue) return undefined;
+  const cache = cacheOf(client);
+  if (!cache.enums) {
+    const load = client.fetchEnumCatalogue(signal);
+    cache.enums = load;
+    load.catch(() => { if (cache.enums === load) cache.enums = undefined; });
+  }
+  return cache.enums;
 }
 
 /** The items of several list sets: one post when the client can (one
@@ -131,10 +159,21 @@ export async function readTypeSchema(client: SchemaClient, type: string, signal?
       listItems[id] = items.slice(0, LIST_ITEMS_MAX);
     }
   }
+  // Enum constants of the enum types this type's fields name (built-in
+  // enums carry none in their field description). Without them enum rows
+  // are read-only; the rest of the schema stands.
+  let enums: Record<string, string[]> | undefined;
+  const catalogue = enumCatalogue(client, signal);
+  if (catalogue) {
+    try {
+      enums = enumsFor(await catalogue, fields.map(f => f.type));
+    } catch { /* enum rows stay read-only */ }
+  }
   return {
     type, fields, definitions, listItems,
     ...(Object.keys(unreadDefinitions).length ? { unreadDefinitions } : {}),
     ...(Object.keys(listTooLong).length ? { listTooLong } : {}),
+    ...(enums ? { enums } : {}),
   };
 }
 
@@ -178,6 +217,13 @@ export function isEditableReference(schema: TypePropertySchema, definition: unkn
  *  come from (AllowedSource), from the schema alone; undefined when it is
  *  not an editable reference of the schema's type. */
 export function editableReferenceSource(schema: TypePropertySchema, definition: unknown): AllowedSource | undefined {
+  if (isBuiltinKey(definition)) {
+    // A built-in reference: every object of its allowed types.
+    const f = builtinField(schema, definition);
+    if (!f) return undefined;
+    const model = classifyBuiltin(f, schema);
+    return isReferenceKind(model.kind) && model.editability.ok ? builtinReferenceSource(f) : undefined;
+  }
   if (typeof definition !== 'string' || !/^\d{1,20}$/.test(definition)) return undefined;
   const field = schema.fields.find(f => f.id === definition && f.customField === true);
   if (!field) return undefined;
@@ -237,6 +283,13 @@ export function checkCustomChanges(
      *  the list although the property no longer allows it; only objects
      *  being added must be allowed. */
     stored?: ReadonlyMap<string, readonly string[]>;
+    /** The keys the object read holds (props and references): a built-in
+     *  list of references it does not hold is refused (BUILTIN_UNREAD). */
+    readKeys?: ReadonlySet<string>;
+    /** The object as read now: a date holding a time of day, and a row an
+     *  enum or boolean property disables for the values after this post,
+     *  are refused (the mask's own rules). */
+    object?: ReadShape;
   } = {},
 ): GateResult {
   const refused: GateRefusal[] = [];
@@ -246,19 +299,54 @@ export function checkCustomChanges(
   if (!Array.isArray(changes) || !changes.length) return { ok: false, refused: [{ definition: '', reason: 'No changes were sent.' }] };
   if (changes.length > MAX_CUSTOM_CHANGES) return { ok: false, refused: [{ definition: '', reason: `At most ${MAX_CUSTOM_CHANGES} changes per write.` }] };
   const builtinNames = builtinNamesOf(schema);
+  // Rows disabled by the values the object will hold after this post.
+  const sent = new Map<string, unknown>();
+  for (const c of changes) if (typeof c?.definition === 'string' && !sent.has(c.definition)) sent.set(c.definition, c.value);
+  const disabled = opts.object ? fieldConditions(schema.fields.filter(inMask), (f, kind) => {
+    const v = sent.get(fieldKey(f));
+    return typeof v === 'string' ? v : storedValue(opts.object!, fieldKey(f), kind);
+  }).disabled : new Map<string, string>();
   for (const c of changes) {
     const definition = typeof c?.definition === 'string' ? c.definition : '';
     const refuse = (reason: string) => refused.push({ definition, reason });
-    if (!/^\d{1,20}$/.test(definition)) { refuse('Not a property definition RID.'); continue; }
+    // Name and ID have their own route (the header): never this gate.
+    if (IDENTITY.has(definition)) { refuse(BUILTIN_REASON.identity); continue; }
+    const builtin = isBuiltinKey(definition);
+    if (!builtin && !/^\d{1,20}$/.test(definition)) { refuse('Not a property definition RID.'); continue; }
     if (seen.has(definition)) { refuse('The property is changed twice.'); continue; }
     seen.add(definition);
-    const field = schema.fields.find(f => f.id === definition);
-    if (!field) { refuse(`Not a property of ${schema.type}.`); continue; }
-    if (!field.customField) { refuse('Not a custom property.'); continue; }
-    if (typeof c.accessor !== 'string' || c.accessor !== field.businessId) { refuse('The accessor does not match the property definition.'); continue; }
-    const model = classifyModel(schema, field, { historicalWrites, builtinNames });
+    let field: FieldDescription | undefined;
+    let model: PropertyModel;
+    if (builtin) {
+      // A built-in property, by name: written only when Configuration
+      // Studio edits it and its value is one of the forms measured
+      // (builtin-properties.ts). The server writes plumbing too (fullPath
+      // was accepted in a preview): this check is the authority.
+      field = builtinField(schema, definition);
+      if (!field) { refuse(`Not a property of ${schema.type}.`); continue; }
+      if (typeof c.accessor !== 'string' || c.accessor !== (field.businessId || field.name)) { refuse('The accessor does not match the property.'); continue; }
+      model = classifyBuiltin(field, schema);
+    } else {
+      field = schema.fields.find(f => f.id === definition);
+      if (!field) { refuse(`Not a property of ${schema.type}.`); continue; }
+      if (!field.customField) { refuse('Not a custom property.'); continue; }
+      if (typeof c.accessor !== 'string' || c.accessor !== field.businessId) { refuse('The accessor does not match the property definition.'); continue; }
+      model = classifyModel(schema, field, { historicalWrites, builtinNames });
+    }
     if (!model.editability.ok) { refuse(model.editability.text); continue; }
     if (typeof c.kind !== 'string' || !isEditKind(c.kind) || c.kind !== model.kind) { refuse('The value kind does not match the property.'); continue; }
+    if (builtin && c.kind === 'code') { refuse(BUILTIN_CODE_ROUTE); continue; }
+    const off = disabled.get(model.accessor);
+    if (off) { refuse(off); continue; }
+    // A date with a time of day is not rewritten as a calendar date.
+    if (c.kind === 'date' && opts.object) {
+      const now = storedValue(opts.object, model.key, 'date');
+      if (now !== ABSENT && !isCalendarDate(now)) { refuse(BUILTIN_REASON.dateTime); continue; }
+    }
+    // A built-in list the object read does not hold (the access lists read
+    // as readAccessors …, not `accessors`) could not be checked after the
+    // write: not written.
+    if (builtin && c.kind === 'referenceList' && opts.readKeys && !opts.readKeys.has(definition)) { refuse(BUILTIN_UNREAD); continue; }
     const reference = isReferenceKind(c.kind);
     let items: Set<string> | undefined;
     if (c.kind === 'listItem') items = new Set((ownValue(schema.listItems, definition) ?? []).map(i => i.rid));
@@ -281,11 +369,11 @@ export function checkCustomChanges(
         // "Not set" of a list item or single reference that may be blank
         // (never historical: a clear would remove every dated value).
         if (model.historical) { refuse('Historical value: editing comes next'); continue; }
-        lines.push(clearLine('_o', field.businessId));
+        lines.push(clearLine('_o', model.accessor));
       } else {
         // A plain change, also on a Historical definition: it takes effect
         // from the moment of the write.
-        lines.push(changeLine('_o', field.businessId, enc.rhs));
+        lines.push(changeLine('_o', model.accessor, enc.rhs));
       }
     } catch (e) {
       refuse(e instanceof Error ? e.message : String(e));

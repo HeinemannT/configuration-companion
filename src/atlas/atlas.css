@@ -4,16 +4,18 @@
 
 html, body { height: 100%; margin: 0; background: var(--bg); }
 #atlas-root { height: 100%; }
-.at { --inset: 16px; position: relative; display: flex; flex-direction: column; height: 100%; min-width: 0; overflow: hidden; }
+.at { --inset: 16px; --insp-w: clamp(300px, 28vw, 380px); position: relative; display: flex; flex-direction: column; height: 100%; min-width: 0; overflow: hidden; }
 .at [hidden] { display: none !important; }
+/* From 1280 px up the inspector has room for a reference's name, its types and its code lines. */
+@media (min-width: 1280px) { .at { --insp-w: 440px; } }
 .at-grow { flex: 1; }
 .at-mono { font-family: var(--font-mono); }
-.at-line { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The arrow of a reference: from the type that has it to the type it holds. */
 .at .ic.at-arrow { width: 12px; height: 12px; margin: 0 4px; vertical-align: -1px; color: var(--text-helper); }
 .at .ic.at-arrow.sm { width: 10px; height: 10px; margin: 0 3px; vertical-align: 0; }
 .at .ic.at-arrow.down { transform: rotate(90deg); }
+.at .ic.at-arrow.back { transform: rotate(180deg); }
 .at-ref { min-width: 0; }
 .at-ref-n { overflow-wrap: anywhere; }
 
@@ -26,6 +28,23 @@ html, body { height: 100%; margin: 0; background: var(--bg); }
 .at-title { font-size: 14px; font-weight: 600; }
 .at-head > .at-server { flex: 0 1 auto; min-width: 60px; color: var(--text-secondary); font: 12px/16px var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .at-head > .at-read { flex: 0 1 auto; min-width: 0; font-size: var(--ui-fs-sm); color: var(--text-helper); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The head's right end: the code copy's status, the types' summary, the refresh icon. */
+/* Refresh: an icon that turns while the types are read again. */
+.at-refresh[aria-disabled="true"] { color: var(--text-brand); cursor: default; }
+.at-refresh[aria-disabled="true"]:hover { background: none; }
+.at-refresh.turning .ic { animation: at-spin 1.1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .at-refresh.turning .ic { animation: none; } }
+/* The code copy: one quiet status, a mark for its state, a chevron for its panel. */
+.at-head > .at-cs { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; height: var(--ui-ctl-h); padding: 0 var(--space-1) 0 var(--space-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-round); font-size: var(--ui-fs-sm); color: var(--text-secondary); white-space: nowrap; }
+.at-cs:hover, .at-cs.on { border-color: var(--border-strong); color: var(--text-primary); }
+.at-cs-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.at-cs-m { flex: none; display: grid; place-items: center; width: 10px; height: 10px; }
+.at-cs-m:empty::before { content: ''; width: 6px; height: 6px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--border-strong); }
+.at-cs[data-tone="ready"] .at-cs-m:empty::before { border-color: var(--support-ok); background: var(--support-ok); }
+.at-cs[data-tone="problem"] .at-cs-m:empty::before { border-color: var(--support-warn-graphic); background: var(--support-warn-graphic); }
+.at-cs[data-tone="busy"] { color: var(--text-brand); border-color: var(--brand-line); background: var(--brand-bg); }
+.at .ic.at-cs-chev { flex: none; width: 12px; height: 12px; color: var(--text-helper); transition: transform var(--duration-fast, 120ms) ease; }
+.at-cs.on .ic.at-cs-chev { transform: rotate(180deg); }
 
 /* ── a read that runs: a quiet spinner, the step, its count, its time ── */
 .at-spin { flex: none; display: inline-block; width: 10px; height: 10px; box-sizing: border-box; border: 1.5px solid var(--brand-line); border-top-color: var(--brand); border-radius: 50%; animation: at-spin .9s linear infinite; }
@@ -61,75 +80,201 @@ html, body { height: 100%; margin: 0; background: var(--bg); }
 .at-seg-b.on { background: var(--brand-bg); color: var(--text-brand); font-weight: 600; }
 .at-seg-b:disabled { color: var(--text-disabled); background: none; cursor: default; }
 .at-start .at-seg-b { font: 400 var(--ui-fs-xs) var(--font-mono); padding: 0 var(--space-2); }
+/* What is shown: a compact button at the right end of the bar, its panel under it. */
+.at-fwrap { position: relative; flex: none; }
+.at-fbtn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-2); font-size: var(--ui-fs-sm); color: var(--text-secondary); white-space: nowrap; }
+.at-fbtn:hover, .at-fbtn.on { border-color: var(--text-secondary); color: var(--text-primary); }
+.at-fbtn.set { border-color: var(--brand); color: var(--text-brand); background: var(--brand-bg); }
+.at .ic.at-fbtn-i { width: 14px; height: 14px; }
+.at-fbtn-n { min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--brand); color: #fff; font: 600 10.5px/16px var(--font-mono); text-align: center; font-variant-numeric: tabular-nums; }
+.at-fbtn.on .ic.at-cs-chev { transform: rotate(180deg); }
+.at-fpanel { position: absolute; top: 34px; right: 0; z-index: 15; box-sizing: border-box; width: 300px; padding: 10px 12px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg); box-shadow: var(--shadow-2); font-size: var(--ui-fs-sm); color: var(--text-primary); }
+.at-fgrp { margin: 0 0 8px; padding: 0 0 8px; border: 0; border-bottom: 1px solid var(--border-subtle); min-width: 0; }
+.at-fgrp-h { padding: 0; margin-bottom: 2px; font-size: 11px; font-weight: 500; letter-spacing: .05em; text-transform: uppercase; color: var(--text-helper); }
+.at-fopt, .at-fsw { display: flex; align-items: center; gap: 8px; height: 28px; margin: 0 -8px; padding: 0 8px; border-radius: 5px; cursor: pointer; }
+.at-fopt:hover { background: var(--layer-hover); }
+.at-fopt input { margin: 0; accent-color: var(--brand); }
+.at-fopt-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-fopt.on .at-fopt-t { font-weight: 500; }
+.at-fopt-n { flex: none; font: 11px var(--font-mono); color: var(--text-helper); font-variant-numeric: tabular-nums; }
+.at-fsw { cursor: default; }
+.at-fnote { margin: 8px 0 0; font-size: 11.5px; line-height: 16px; color: var(--text-helper); }
+.at-fnote.at-facross { margin: 4px 0 0; }
 .at-notice { flex: none; display: flex; align-items: center; gap: var(--space-2); padding: 6px var(--inset); background: var(--layer-01); border-bottom: 1px solid var(--border-subtle); font-size: var(--ui-fs-sm); color: var(--text-primary); }
 .at-notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Where something opened (another tab): a quiet confirmation that goes by itself. */
+.at-notice.ok { background: var(--support-ok-bg); border-bottom-color: var(--border-subtle); }
 
-.at-body { flex: 1; min-height: 0; display: flex; }
+.at-body { position: relative; flex: 1; min-height: 0; display: flex; }
 .at-main { position: relative; flex: 1; min-width: 0; overflow: auto; container: atlas-main / inline-size; }
 .at-main > .ui-empty { margin-top: 12vh; }
 .at-g { flex: none; display: grid; place-items: center; color: var(--text-secondary); }
 .at-ct { flex: none; margin-left: auto; padding: 0 6px; border-radius: 9px; background: var(--layer-01); font: 500 11px/18px var(--font-mono); color: var(--text-secondary); }
-.at-bar { flex: none; width: 40px; height: 4px; border-radius: 2px; background: var(--border-subtle); overflow: hidden; }
+/* How full: one form in every list, the ratio and beside it a small bar of
+ * fixed width, a light track with a dark fill (the reference view's figures
+ * have a wide bar of the same colours). */
+.at-bar { flex: none; width: 32px; height: 4px; border-radius: 2px; background: var(--border-subtle); overflow: hidden; }
 .at-bar i { display: block; height: 100%; background: var(--text-secondary); }
-.at-bar.unknown { background: none; border: 1px dashed var(--border-subtle); }
-.at-bar.sm { width: 28px; }
+.at-bar.unknown { background: none; box-shadow: inset 0 0 0 1px var(--border-subtle); }
+.at-fm { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding-left: 6px; }
+.at-fm-n { font: 11px var(--font-mono); color: var(--text-helper); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.at-fm-n:empty { display: none; }
 
 /* ── the right side: what is picked ───────────────────────────────── */
-.at-insp { flex: none; width: clamp(260px, 20vw, 320px); min-width: 0; padding: 14px 16px 16px; border-left: 1px solid var(--border-subtle); overflow-y: auto; scrollbar-width: thin; }
-.at-k { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--text-helper); }
+.at-insp { flex: none; width: var(--insp-w); min-width: 0; box-sizing: border-box; padding: 14px 16px 16px; border-left: 1px solid var(--border-subtle); overflow-y: auto; scrollbar-width: thin; background: var(--bg); }
+/* Below 1200 px the grid takes the whole width: the inspector is a drawer over
+ * its right side, shown only when something is picked (× closes it). */
+@media (max-width: 1199px) {
+  .at[data-view="all"] .at-insp { position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; width: min(var(--insp-w), calc(100% - 48px)); box-shadow: var(--shadow-2); }
+  .at[data-view="all"]:not(.picked) .at-insp { display: none; }
+}
 /* A heading is at most two lines; the whole text is its title. */
 .at-h { margin: 2px 0 0; font-size: 15px; line-height: 21px; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .at-h.at-mono { font-size: 15px; }
-.at-sub { margin: 2px 0 0; color: var(--text-helper); font-size: var(--ui-fs-sm); line-height: 17px; }
-.at-sub-ref { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.at-cap { display: flex; justify-content: space-between; gap: 8px; min-width: 0; margin: 18px 0 4px; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--text-helper); }
-.at-cap > span:last-child { flex: none; }
-.at-cap .at-cap-n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.at-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; min-width: 0; }
+.at-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; min-width: 0; }
 .at-acts .at-btn-n { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.at-fact { margin-top: 14px; padding: 10px 12px; border-radius: 6px; background: var(--layer-01); color: var(--text-secondary); }
-.at-fact b { font-size: 20px; line-height: 26px; color: var(--text-primary); }
-.at-fact small { display: block; margin-top: 2px; font-size: var(--ui-fs-sm); color: var(--text-helper); }
+/* One anatomy for every inspector view: a header (back, lead icon, title with
+ * a muted line under it, a count, close), a row of actions, then sections
+ * with small headings and counts. Every control in the header is 24px high,
+ * the height of the title's first line. */
+/* Back, lead, title, count, close on the first line; the muted line under the
+ * title runs on to the right edge, under the count and close, which are one
+ * line high (in the title's column alone it was cut while the room beside it
+ * stayed empty). Fixed columns, so a part left out leaves an empty track; the
+ * space between parts is a margin on the part, not a gap, so an empty track
+ * adds none. */
+.at-ih { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; align-items: start; min-width: 0; }
+.at-ih-back { grid-column: 1; grid-row: 1; margin-right: 8px; }
+.at-ih-lead { grid-column: 2; grid-row: 1; margin-right: 8px; display: grid; place-items: center; height: 24px; color: var(--text-secondary); }
+.at-ih-main { grid-column: 3; grid-row: 1; min-width: 0; }
+.at-h.at-ih-t { margin: 0; line-height: 24px; }
+.at-ih-sub { grid-column: 3 / -1; grid-row: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-fs-sm); line-height: 17px; color: var(--text-helper); }
+.at-ih-sub.at-mono { font-size: 11.5px; }
+.at-ih .at-ct.at-ih-ct { grid-column: 4; grid-row: 1; margin: 3px 0 0 8px; white-space: nowrap; }
+.at-ih-x { grid-column: 5; grid-row: 1; margin-left: 8px; }
+/* A route's head on two lines, the start and then the arrow and the end; each name cut at its own end. */
+.at-ih-2 { display: block; }
+.at-ih-l1, .at-ih-l2 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-h.at-ih-t:has(> .at-ih-2) { display: block; -webkit-line-clamp: none; }
+.at-sec { margin-top: 18px; min-width: 0; }
+.at-sec-h { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 0 0 4px; font-size: 11px; font-weight: 500; letter-spacing: .05em; text-transform: uppercase; color: var(--text-helper); }
+.at-sec-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-sec-n { flex: none; font-family: var(--font-mono); letter-spacing: 0; }
+.at-none { margin: 4px 0 0; font-size: var(--ui-fs-sm); color: var(--text-helper); }
+/* The kind of a reference: configured (the reference glyph) or built-in (a link). */
+.at-kind { flex: none; display: grid; place-items: center; width: 14px; height: 14px; color: var(--text-secondary); }
+.at-kind .ic { width: 14px; height: 14px; }
+.at-kind.bi { color: var(--text-helper); }
+.at-chip { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; height: 20px; padding: 0 6px; border-radius: 4px; background: var(--layer-01); font-size: 11.5px; color: var(--text-primary); }
+.at-chip .at-g { color: var(--text-secondary); }
+.at-chip-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-chip-b { height: 24px; padding: 0 8px; border: 1px solid var(--border-subtle); background: var(--bg); font-size: 12px; }
+.at-chip-b:hover { border-color: var(--brand); color: var(--text-brand); }
+/* A reference row: kind, property, arrow, the types at the other end, the
+ * fill on the right; a thin bar under the whole row. */
+.at-rr { display: block; width: calc(100% + 16px); margin: 0 -8px; padding: 5px 8px 4px; border-radius: 5px; text-align: left; }
+.at-rr:hover { background: var(--layer-hover); }
+.at-rr.on { background: var(--brand-bg); }
+.at-rr-l { display: flex; align-items: center; gap: 6px; min-width: 0; height: 20px; }
+.at-rr-p { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 500; }
+.at-rr.on .at-rr-p { color: var(--text-brand); }
+.at-rr.zero .at-rr-p { color: var(--text-helper); font-weight: 400; }
+/* The second line starts where the property name does (14px kind + 6px gap). */
+.at-rr-to { display: flex; align-items: center; gap: 4px; min-width: 0; height: 20px; margin-top: 2px; padding-left: 20px; overflow: hidden; }
+.at-rr-to > .ic.at-arrow { flex: none; margin: 0 2px 0 0; }
+.at-rr-to .at-chip { flex: 0 1 auto; }
+.at-rr-none { font-size: var(--ui-fs-sm); color: var(--text-helper); white-space: nowrap; }
+.at-rr-more { flex: none; font: 11px var(--font-mono); color: var(--text-helper); }
+.at-rr.on .at-bar i, .at-rt.on .at-bar i, .at-row.on .at-bar i { background: var(--brand); }
+.at-rr.on .at-fm-n, .at-rt.on .at-fm-n, .at-row.on .at-fm-n { color: var(--text-brand); }
+.at-ifind { margin-top: 14px; }
+.at-iqf { height: 28px; gap: var(--space-2); padding: 0 var(--space-2); }
+.at-iq { flex: 1; min-width: 0; height: 26px; padding: 0; font: 400 var(--ui-fs-base) var(--font-ui); }
+/* The reference view: its two ends as chips, its settings as badges, how full it is. */
+/* From / To: a label column as wide as its longest word, chips in the second. */
+.at-trail { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; column-gap: 8px; row-gap: 4px; margin-top: 12px; min-width: 0; }
+.at-trail-k { display: inline-flex; align-items: center; height: 24px; font-size: var(--ui-fs-sm); color: var(--text-helper); }
+.at-trail-v { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.at-note.at-seen { margin-top: 4px; cursor: help; }
+.at-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.at-badge { height: 20px; padding: 0 6px; border: 1px solid var(--border-subtle); border-radius: 4px; font-size: 11px; line-height: 18px; color: var(--text-secondary); white-space: nowrap; }
+.at-figs { margin-top: 12px; padding: 10px 12px; border-radius: 6px; background: var(--layer-01); }
+.at-figs-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.at-fig { display: flex; flex-direction: column; min-width: 0; }
+.at-fig-v { font-size: 17px; line-height: 22px; font-weight: 600; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.at-fig-l { font-size: 11px; line-height: 15px; color: var(--text-helper); }
+.at-bar.at-figs-bar { display: block; width: 100%; height: 4px; margin-top: 8px; background: var(--border-subtle); }
+.at-bar.at-figs-bar i { background: var(--text-secondary); }
+.at-figs .at-note { margin-top: 6px; }
 .at-note { margin: 8px 0 0; font-size: var(--ui-fs-sm); line-height: 17px; color: var(--text-helper); }
-.at-cover { margin-top: 14px; }
 .at-pad { padding: 0 var(--inset); }
-.at-pr { display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); margin: 0 -8px; height: 28px; padding: 0 8px; border-radius: 5px; font: 400 12px var(--font-mono); text-align: left; }
-.at-pr:hover, .at-use:hover, .at-rt:hover { background: var(--layer-hover); }
-.at-kv { font-family: var(--font-ui); font-size: 12.5px; }
-.at-kv:hover { background: none; }
-.at-kv .at-pr-p { color: var(--text-secondary); }
-.at-pr-p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.at-pr-n { width: 28px; text-align: right; color: var(--text-helper); font-size: 11px; }
-.at-grp { display: flex; justify-content: space-between; gap: 8px; min-width: 0; margin: 10px 0 0; font-size: 11.5px; color: var(--text-helper); }
-.at-grp-n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.at-grp > span:last-child { flex: none; }
-.at-use { display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); margin: 0 -8px; height: 26px; padding: 0 8px; border-radius: 5px; font-size: 12.5px; text-align: left; }
-.at-use-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.at-use-w { flex: 0 1 auto; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-helper); font-size: 11.5px; }
 .at-more { display: block; margin-top: 2px; height: 24px; font-size: var(--ui-fs-sm); color: var(--text-secondary); }
+/* "Used in": a summary, groups per type of the object holding the code, an
+ * object per row (name, the property holding the code), then its lines. Rows
+ * under a group start where the group's glyph does. */
+.at-use-sum { margin: 0; font-size: 12.5px; line-height: 18px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.at-ugs { margin-top: 4px; }
+.at-ug { display: flex; align-items: center; gap: 6px; width: calc(100% + 16px); margin: 6px -8px 0; height: 28px; padding: 0 8px; border-radius: 5px; font-size: 12px; font-weight: 600; color: var(--text-secondary); text-align: left; }
+.at-ug:hover { background: var(--layer-hover); }
+.at .ic.at-ug-c { flex: none; width: 12px; height: 12px; color: var(--text-helper); transform: rotate(-90deg); transition: transform var(--duration-fast, 120ms) ease; }
+.at-ug.open .ic.at-ug-c { transform: none; }
+.at-ug-n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-ug-ct { flex: none; font: 400 11px var(--font-mono); color: var(--text-helper); }
+/* The property most of the group's objects hold the code in: said once, here. */
+.at-ug-p { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 11px var(--font-mono); color: var(--text-helper); }
+.at-uh, .at-ug-more { margin-left: 18px; }
+.at-uh { min-width: 0; }
+.at-uo { display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); margin: 2px -8px 0; height: 26px; padding: 0 8px; border-radius: 5px; font-size: 12.5px; text-align: left; }
+.at-uo-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-uo-p { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--font-mono); color: var(--text-helper); }
+/* A code line wraps to two lines at most, so the part that reads the property is seen. */
+.at-ul { display: flex; align-items: baseline; gap: 8px; width: calc(100% + 16px); margin: 0 -8px; min-height: 22px; padding: 3px 8px; box-sizing: border-box; border-radius: 4px; text-align: left; font: 11.5px/16px var(--font-mono); }
+.at-ul-n { flex: none; min-width: 28px; text-align: right; color: var(--text-helper); font-variant-numeric: tabular-nums; }
+.at-ul-t { flex: 1; min-width: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font: inherit; color: var(--text-secondary); background: none; }
+.at-uo:hover, .at-ul:hover { background: var(--layer-hover); }
+.at-uo.on, .at-ul.on { background: var(--brand-bg); }
+.at-uo.on .at-uo-n, .at-ul.on .at-ul-t, .at-ul.on .at-ul-n { color: var(--text-brand); }
+/* Folded lines and the note past the kept lines start where the code does (28px number + 8px gap). */
+.at-more.at-ul-more, .at-ul-past { margin: 0 0 0 36px; }
+.at-ul-past { margin-top: 2px; }
+.at-uh .at-cover { margin-left: 0; }
+.at-cover { margin-top: 12px; }
 .at-more:hover { color: var(--text-primary); text-decoration: underline; }
 .at-hint { margin-top: 6px; padding: 12px; border: 1px dashed var(--border-strong); border-radius: 6px; font-size: 12.5px; line-height: 18px; color: var(--text-secondary); }
 .at-hint p { margin: 0; }
-.at-hint .ui-btn { margin-top: 10px; }
+.at-hint-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: 10px; }
+/* A text action: brand text, underlined on hover. */
+.at-link { height: auto; padding: 0; font-size: var(--ui-fs-sm); color: var(--text-brand); }
+.at-link:hover { text-decoration: underline; }
+.at-link:disabled { color: var(--text-disabled); text-decoration: none; cursor: default; }
 /* The shared copy progress has its own frame: no second one around it. */
 .at-hint.at-copying { padding: 0; border: 0; }
-.at-rt { display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); margin: 0 -8px; min-height: 30px; padding: 4px 8px; border-radius: 5px; text-align: left; }
-.at-rt-l { flex: 1; min-width: 0; font: 500 12px/17px var(--font-mono); }
 .at-st { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .at-rt.on .ic.at-arrow { color: var(--text-brand); }
-.at-rt-n { width: 46px; text-align: right; font: 400 11px var(--font-mono); color: var(--text-helper); }
+.at-rt { display: block; width: calc(100% + 16px); margin: 0 -8px; padding: 5px 8px 4px; border-radius: 5px; text-align: left; }
+.at-rt:hover { background: var(--layer-hover); }
+.at-rt-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.at-rt-l { flex: 1; min-width: 0; font: 500 12px/17px var(--font-mono); }
+/* The route's share, its figure right-aligned in a column as wide as "100 %". */
+.at-rt .at-fm-n { min-width: 4.5ch; text-align: right; }
 .at-rt.on { background: var(--brand-bg); color: var(--text-brand); }
-.at-rt.on .at-rt-n { color: var(--text-brand); }
-.at-rt.on .at-bar i { background: var(--brand); }
 .at-rt.zero .at-rt-l { color: var(--text-helper); }
 
 /* ── all types: a row references a column ─────────────────────────── */
-.at-grid-wrap { padding: 12px var(--inset) 24px; width: max-content; }
+/* One scroller (.at-main) for both ways. The names of the rows stay in place
+ * when the grid scrolls sideways. A slanted column name is as long as its
+ * text (at most 170px), so the last one reaches past the grid only by what it
+ * needs; the scroller counts it, so no name is cut. */
+.at-grid-wrap { padding: 12px var(--inset) 24px 0; width: max-content; }
 .at-grid { display: grid; grid-template-rows: 132px; grid-auto-rows: 28px; align-items: center; column-gap: 3px; }
-.at-grid-corner { align-self: stretch; height: 132px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; padding: 2px 10px 8px 0; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--text-helper); }
-.at-grid-corner span:last-child { align-self: flex-start; }
+.at-grid-corner, .at-grid > .at-row-h { position: sticky; left: 0; z-index: 2; background: var(--bg); box-shadow: 3px 0 0 var(--bg); }
+.at-grid-corner { z-index: 3; align-self: stretch; height: 132px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; padding: 2px 8px 6px var(--inset); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--text-helper); }
+.at-grid-objs { align-self: flex-end; }
+/* The row's name starts at the page inset; the sticky box covers the cells that scroll under it. */
+.at-grid > .at-row-h { max-width: 300px; padding-left: calc(var(--inset) + 4px); border-radius: 0 5px 5px 0; }
+.at-grid > .at-row-h:hover { background: linear-gradient(var(--layer-hover), var(--layer-hover)), var(--bg); }
 .at-col-h { position: relative; align-self: stretch; height: 132px; }
-.at-col-h span { position: absolute; left: 16px; bottom: 6px; width: 170px; transform-origin: 0 100%; transform: rotate(-48deg); text-align: left; font-size: 12px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.at-col-h span { position: absolute; left: 16px; bottom: 6px; width: max-content; max-width: 170px; transform-origin: 0 100%; transform: rotate(-48deg); text-align: left; font-size: 12px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .at-col-h:hover span, .at-col-h.on span { color: var(--text-brand); }
 .at-col-h.on span { font-weight: 600; }
 .at-row-h { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px 0 4px; border-radius: 5px; font-size: 12.5px; text-align: left; min-width: 0; }
@@ -142,6 +287,15 @@ html, body { height: 100%; margin: 0; background: var(--bg); }
 .at-cell.none.band { background: var(--brand-bg); }
 .at-cell:not(.none):hover { outline: 2px solid var(--brand-line); outline-offset: 1px; }
 .at-cell.on { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+/* How to read the grid (the inspector with nothing picked): a sample of each mark and its words. */
+.at-lg { margin: 12px 0 0; padding: 0; list-style: none; font-size: var(--ui-fs-sm); line-height: 17px; color: var(--text-secondary); }
+.at-lg-i { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; column-gap: 10px; min-height: 28px; }
+.at-lg-i + .at-lg-i { margin-top: 6px; }
+.at-lg-m { display: flex; align-items: center; gap: 3px; }
+.at-lg-m .at-ct { margin-left: 0; }
+.at-lg-pair { display: flex; gap: 3px; }
+.at-cell.at-lg-cell { display: inline-block; width: 30px; }
 
 /* ── one type: referenced by, the type, references ────────────────── */
 /* Tracks follow the width of the page, never the content: long names end in an ellipsis. */
@@ -170,11 +324,8 @@ html, body { height: 100%; margin: 0; background: var(--bg); }
 .at-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 12px; border-top: 1px solid var(--border-subtle); font: 400 11.5px var(--font-mono); text-align: left; }
 .at-row:hover { background: var(--layer-hover); }
 .at-row.on { background: var(--brand-bg); color: var(--text-brand); }
-.at-row.on .at-bar i { background: var(--brand); }
 .at-row.zero { color: var(--text-helper); }
 .at-row-p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.at-row-n { width: 28px; text-align: right; font-size: 11px; color: var(--text-helper); }
-.at-row.on .at-row-n { color: var(--text-brand); }
 .at-focus .at-row-more { display: block; width: 100%; margin: 0; height: 28px; padding: 0 12px; border-top: 1px solid var(--border-subtle); text-align: left; }
 .at-row-none { padding: 8px 12px; border-top: 1px solid var(--border-subtle); font-size: var(--ui-fs-sm); color: var(--text-helper); }
 .at-tag { flex: none; padding: 0 6px; border-radius: 4px; background: var(--layer-01); font: 400 11px/18px var(--font-ui); color: var(--text-secondary); }
@@ -185,24 +336,43 @@ html, body { height: 100%; margin: 0; background: var(--bg); }
 .at-sel { flex: 0 1 260px; min-width: 120px; height: 28px; max-width: 260px; text-overflow: ellipsis; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-2); background: var(--bg); font: 500 12.5px var(--font-ui); color: var(--text-primary); }
 .at-graph { position: relative; flex: none; display: grid; grid-template-columns: minmax(150px, 280px) minmax(150px, 260px) minmax(130px, 240px); justify-content: center; column-gap: clamp(48px, 8vw, 150px); align-items: center; padding: 28px var(--inset); background-image: radial-gradient(var(--border-subtle) 1px, transparent 1px); background-size: 22px 22px; }
 .at-graph.has-direct { padding-top: 64px; }
-.at-gcol { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.at-gcol { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0; container-type: inline-size; }
 .at-gcol > .at-gmore { align-self: center; margin: 0; padding: 0 10px; border-radius: 12px; background: var(--bg); }
 .at-pill { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 9px; border: 1px solid var(--border-subtle); border-radius: 18px; background: var(--bg); font-size: 12.5px; color: var(--text-helper); text-align: left; min-width: 0; }
 button.at-pill:hover { border-color: var(--brand); color: var(--text-primary); }
 .at-pill-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.at-pill small { flex: none; font: 500 11px var(--font-mono); color: var(--text-helper); }
+.at-pill small { flex: none; font: 500 11px var(--font-mono); color: var(--text-helper); white-space: nowrap; }
+/* A narrow node keeps its name: the count goes first (the card on hover has it). 210px holds a
+ * name of about 20 characters beside "27 of 43". */
+@container (max-width: 210px) { .at-pill small { display: none; } .at-pill { padding-right: 12px; } }
 .at-pill i { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--brand); color: #fff; font: 600 11px/20px var(--font-mono); text-align: center; font-style: normal; }
 .at-pill.on { border: 1.5px solid var(--brand); color: var(--text-primary); font-weight: 600; box-shadow: 0 4px 14px rgb(124 58 237 / .18); }
 .at-pill.on small { color: var(--text-brand); }
 .at-glabels { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .at-glabel.quiet { color: var(--text-helper); font-family: var(--font-ui); font-weight: 400; }
-.at-glabel { position: absolute; transform: translateX(-50%); max-width: 160px; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; border-radius: 3px; background: var(--bg); font: 500 11px/16px var(--font-mono); color: var(--text-brand); white-space: nowrap; }
+.at-glabel { position: absolute; transform: translateX(-50%); box-sizing: border-box; max-width: 160px; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; border-radius: 3px; background: var(--bg); font: 500 11px/16px var(--font-mono); color: var(--text-brand); white-space: nowrap; }
 .at-sheet { flex: 1; min-width: 0; min-height: 180px; display: flex; flex-direction: column; border-top: 1px solid var(--border-subtle); background: var(--bg); }
 .at-tabs { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 42px; padding: 7px var(--inset); border-bottom: 1px solid var(--border-subtle); }
 .at-tabs .ui-btn { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
 .at-tab { height: 26px; padding: 0 10px; border-radius: 4px; font-size: 12.5px; color: var(--text-secondary); }
 .at-tab:hover { background: var(--layer-hover); }
 .at-tab.on { background: var(--layer-01); color: var(--text-primary); font-weight: 600; }
+.at-tab { display: inline-flex; align-items: center; gap: 6px; }
+.at-tab-n { font: 500 11px var(--font-mono); color: var(--text-helper); font-variant-numeric: tabular-nums; }
+/* "Start from" and its choice, one control. */
+.at-startfrom { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.at-startfrom-l { font-size: var(--ui-fs-sm); color: var(--text-helper); white-space: nowrap; }
+
+/* A route with one end: the types it reaches, each with its number of routes. */
+.at-reach-box { max-width: 640px; padding: 24px var(--inset); }
+.at-reach-h { margin: 0; font-size: 15px; line-height: 21px; font-weight: 600; color: var(--text-primary); }
+.at-reach-t { margin: 2px 0 12px; font-size: var(--ui-fs-sm); line-height: 17px; color: var(--text-helper); }
+.at-reach { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
+.at-reach-b { display: flex; align-items: center; gap: 8px; min-width: 0; height: 34px; padding: 0 12px 0 10px; border: 1px solid var(--border-subtle); border-radius: 17px; background: var(--bg); font-size: 12.5px; text-align: left; }
+.at-reach-b:hover { border-color: var(--brand); }
+.at-reach-b:hover .at-reach-n { color: var(--text-brand); }
+.at-reach-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.at-reach-c { flex: none; font: 500 11px var(--font-mono); color: var(--text-helper); }
 .at-rows { min-width: 0; }
 /* Columns share the width equally: a long name ends in an ellipsis and never widens the page. */
 .at-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12.5px; }
@@ -226,3 +396,18 @@ button.at-pill:hover { border-color: var(--brand); color: var(--text-primary); }
 .at-tip-l > :first-child:not(.at-mono) { flex: none; }
 .at-tip-l > :last-child { flex: 0 1 auto; min-width: 0; text-align: right; overflow-wrap: anywhere; }
 .at-tip-n { margin: 6px 0 0; color: var(--text-helper); }
+.at-tip-p { margin: 6px 0 2px; color: var(--text-secondary); }
+.at-tip-p:first-child { margin-top: 0; }
+
+/* ── the code copy panel: 4px under its status (24px high, centred in the
+ * 48px head), its left edge on the line of the inspector's border, its right
+ * edge on the page inset; its text starts where the inspector's does (1px
+ * border + 15px). ── */
+.at-cpanel { position: absolute; top: 40px; right: var(--inset); z-index: 15; box-sizing: border-box; width: calc(var(--insp-w) - var(--inset)); max-height: calc(100% - 40px - var(--inset)); overflow-y: auto; padding: 12px 15px 15px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg); box-shadow: var(--shadow-2); font-size: var(--ui-fs-sm); line-height: 17px; color: var(--text-secondary); }
+.at-cp-head { display: flex; align-items: center; gap: var(--space-2); }
+.at-cp-t { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--text-primary); }
+.at-cp-state { margin: 2px 0 0; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.at-cp-date { margin: 6px 0 0; color: var(--text-secondary); }
+.at-cpanel .crev-cp { margin-top: 12px; }
+.at-cp-problem { margin: 10px 0 0; color: var(--text-warn); }
+.at-cp-acts { display: flex; justify-content: flex-end; margin-top: 12px; }

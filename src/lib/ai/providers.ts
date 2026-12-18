@@ -27,6 +27,10 @@ export interface ProviderMeta {
   /** Optional selected-model limits from a custom catalogue. */
   maxInputTokens?: number;
   maxOutputTokens?: number;
+  /** The selected model's input window, in tokens: the ceiling of one whole
+   *  turn (history plus every tool result). Built-ins: BUILTIN_INPUT_BUDGETS;
+   *  a custom model: its catalogue maxInputTokens. */
+  contextWindowTokens?: number;
   /** OpenAI-compatible output-limit field. Defaults to max_completion_tokens. */
   maxTokensParam?: AiMaxTokensParam;
   /** True only for the first-party Anthropic API: its server-side web search
@@ -322,9 +326,66 @@ export function parseCustomProviderJson(json: string): { provider: AiCustomProvi
   };
 }
 
+// ── Input budgets for built-in models ───────────────────────────
+
+/**
+ * Chat input budget, in tokens, for the built-in providers' models. This is an
+ * application ceiling for the trimmed conversation history, not the model's
+ * context window: it stays below each window so a long sidebar session cannot
+ * become an unexpectedly slow or expensive request, and leaves room for tool
+ * results gathered during the turn.
+ *
+ * Windows (2026-12): Claude Opus/Sonnet/Haiku 5.x 1M, Haiku 4.5 200K; OpenAI
+ * GPT-5 family 400K (272K input); Grok 4 256K; DeepSeek chat models 128K.
+ * The first pattern that matches the model id wins; an unmatched id gets its
+ * provider's fallback.
+ */
+const BUILTIN_INPUT_BUDGETS: Record<BuiltinProviderId, { models: Array<[RegExp, number, number]>; fallback: [number, number] }> = {
+  // [pattern, history budget, input window]
+  anthropic: {
+    models: [
+      [/^claude-(?:fable|mythos|opus|sonnet|haiku)-5(?![\d])/, 200_000, 1_000_000],
+      [/^claude-(?:opus|sonnet)-4-[5-9]/, 200_000, 200_000],
+      [/^claude-haiku-4/, 128_000, 200_000],
+    ],
+    fallback: [128_000, 200_000],
+  },
+  openai: {
+    models: [[/^gpt-5/, 200_000, 272_000], [/^(?:o\d|gpt-4\.1)/, 128_000, 128_000]],
+    fallback: [96_000, 128_000],
+  },
+  deepseek: { models: [], fallback: [96_000, 128_000] },
+  grok: { models: [[/^grok-4/, 200_000, 256_000]], fallback: [96_000, 128_000] },
+};
+
+function builtinLimits(provider: BuiltinProviderId, model: string): [number, number] {
+  const budgets = BUILTIN_INPUT_BUDGETS[provider];
+  const id = model.trim().toLowerCase();
+  const hit = budgets.models.find(([pattern]) => pattern.test(id));
+  return hit ? [hit[1], hit[2]] : budgets.fallback;
+}
+
+/** Default chat input budget for a built-in provider's model id. */
+export function builtinMaxInputTokens(provider: BuiltinProviderId, model: string): number {
+  return builtinLimits(provider, model)[0];
+}
+
+/** Input window of a built-in provider's model id, in tokens. */
+export function builtinContextWindowTokens(provider: BuiltinProviderId, model: string): number {
+  return builtinLimits(provider, model)[1];
+}
+
 /** Resolve the selected settings into the same runtime shape as a built-in. */
 export function resolveProvider(settings: Pick<AiSettings, 'provider' | 'model' | 'customProvider'>): ProviderMeta {
-  if (settings.provider !== 'custom') return PROVIDERS[settings.provider];
+  if (settings.provider !== 'custom') {
+    const meta = PROVIDERS[settings.provider];
+    const model = settings.model || meta.defaultModel;
+    return {
+      ...meta,
+      maxInputTokens: builtinMaxInputTokens(settings.provider, model),
+      contextWindowTokens: builtinContextWindowTokens(settings.provider, model),
+    };
+  }
   const custom = settings.customProvider;
   if (!custom) throw new Error('Custom provider configuration is missing');
   const model = custom.models.find(item => item.id === settings.model);
@@ -339,6 +400,7 @@ export function resolveProvider(settings: Pick<AiSettings, 'provider' | 'model' 
     suggestedModels: custom.models.filter(item => item.toolCalling).map(item => item.id),
     openAiCompat: custom.apiType === 'openai',
     maxInputTokens: model.maxInputTokens,
+    ...(model.maxInputTokens !== undefined ? { contextWindowTokens: model.maxInputTokens } : {}),
     maxOutputTokens: model.maxOutputTokens,
     maxTokensParam: model.maxTokensParam,
   };

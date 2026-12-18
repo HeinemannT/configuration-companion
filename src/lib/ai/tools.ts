@@ -3,6 +3,7 @@
 import type { ObjectReference } from '../types';
 import type { ToolStructuredContent } from './tool-results';
 import { toolFailure } from './tool-results';
+import { previewLogData, shrinkReadCodeData, TEXT_TOOL_RESULT_CAP } from './code-paging';
 
 /** Two-dimensional budget: a model may execute a larger batch-oriented plan,
  * but serial one-call-at-a-time wandering still stops after six tool rounds. */
@@ -18,12 +19,33 @@ export const TOOL_BUDGET_EXHAUSTED_NOTE =
   'Tool budget for this turn is exhausted. Answer now with the information ' +
   'you already gathered. Do not attempt further tool calls.';
 
+export const CONTEXT_FULL_NOTE =
+  'The model\'s context window has little room left in this turn. Answer now ' +
+  'with the information you already gathered, and say what could not be read. ' +
+  'Do not attempt further tool calls.';
+
+/** Below this many characters of room no further tool call is run. */
+export const MIN_TOOL_ROOM_CHARS = 2_000;
+
+/** Characters a tool call adds to the conversation besides its result: its
+ *  arguments and the call's framing. */
+export function toolCallArgumentCost(call: { name: string; input: Record<string, unknown> }): number {
+  return JSON.stringify(call.input).length + call.name.length + 200;
+}
+
 export const CHANGE_PREVIEW_SATISFIED_NOTE =
   'The complete state-changing Extended Code Preview succeeded. The requested ' +
   'change is ready: return exactly one complete crev-change ticket now, with no ' +
   'surrounding prose. Do not call another tool or restart discovery.';
 
+/** Transport cap, in serialized JSON characters, for structured tools. */
 export const TOOL_RESULT_CAP = 9000;
+
+/** read_code and preview_ec return raw text and page it themselves, so they
+ * get the larger text cap (see code-paging.ts). */
+export function toolResultCap(tool: string): number {
+  return tool === 'read_code' || tool === 'preview_ec' ? TEXT_TOOL_RESULT_CAP : TOOL_RESULT_CAP;
+}
 export const TRUNCATION_MARKER = '\n… [truncated: result exceeded the size cap; narrow the query]';
 
 export interface ToolCall {
@@ -51,14 +73,44 @@ export function toolResultForModel(result: ToolResult, fallbackTool = 'unknown')
 
 /** Companion tools intentionally return bounded structures. Crossing the transport
  * cap is therefore a typed error—not a third undocumented status and not a
- * prose fallback that the model must scrape. */
-export function boundedToolResult(result: ToolResult): ToolResult {
-  if (!result.structuredContent) return result;
-  const characters = JSON.stringify(result.structuredContent).length;
-  if (characters <= TOOL_RESULT_CAP) return result;
+ * prose fallback that the model must scrape. The two text tools are the
+ * exception: their text is cut to fit and the result says how to get the rest,
+ * and an oversized failure keeps its BMP message instead of the echoed code. */
+export function boundedToolResult(result: ToolResult, roomCap?: number): ToolResult {
+  const structured = result.structuredContent;
+  if (!structured) return result;
+  const toolCap = toolResultCap(structured.tool);
+  // `roomCap`: what the model's context window still holds this turn.
+  const cap = roomCap !== undefined ? Math.max(1, Math.min(toolCap, roomCap)) : toolCap;
+  const characters = JSON.stringify(structured).length;
+  if (characters <= cap) return result;
+  if (structured.status === 'ok' && structured.tool === 'read_code') {
+    const data = shrinkReadCodeData(structured.data, characters - cap);
+    return { ...result, structuredContent: { ...structured, data } };
+  }
+  if (structured.status === 'ok' && structured.tool === 'preview_ec') {
+    const overflow = characters - cap;
+    const budget = Math.max(1, JSON.stringify(structured.data.log).length - overflow - 1_200);
+    // An already cut log keeps the whole log's size: the note and counts
+    // describe the Preview log, never the part shown before.
+    const prior = structured.data;
+    const totals = prior.complete === false && prior.logCharCount !== undefined && prior.logLineCount !== undefined
+      ? { charCount: prior.logCharCount, lineCount: prior.logLineCount }
+      : undefined;
+    const data = previewLogData(prior.log, prior.hasWarning, budget, totals);
+    return { ...result, structuredContent: { ...structured, data } };
+  }
+  if (structured.status === 'error' && (structured.tool === 'read_code' || structured.tool === 'preview_ec')) {
+    const failure = toolFailure(structured.tool, structured.error.message.slice(0, Math.max(500, cap - 1_000)), {
+      ...(structured.error.line !== undefined ? { line: structured.error.line } : {}),
+    });
+    return { content: failure.error.message, isError: true, structuredContent: failure };
+  }
   const failure = toolFailure(
-    result.structuredContent.tool,
-    `Result is too large (${characters} characters; maximum ${TOOL_RESULT_CAP}). Narrow the query.`,
+    structured.tool,
+    cap < toolCap
+      ? `Result is too large for the room left in the model's context this turn (${characters} characters; ${cap} left). Answer with the evidence already gathered, or ask for less.`
+      : `Result is too large (${characters} characters; maximum ${cap}). Narrow the query.`,
   );
   return { content: failure.error.message, isError: true, structuredContent: failure };
 }

@@ -12,7 +12,7 @@ import { streamOpenAiCompat, listModels as listOpenAiModels } from './openai-com
 import { ProviderError, type ProviderErrorContext, type ProviderErrorKind } from './provider-errors';
 import { WEB_ACCESS_POLICY } from './sidebar-prompt';
 import type { ExecuteTool, ToolCall, ToolResult } from './tools';
-import { boundedToolResult, CHANGE_PREVIEW_SATISFIED_NOTE, MAX_TOOL_CALLS, MAX_TOOL_LOOP_MS, MAX_TOOL_ROUNDS, MAX_UNPRODUCTIVE_TOOL_ROUNDS, TOOL_BUDGET_EXHAUSTED_NOTE, toolResultEvidenceKey, toolResultForModel } from './tools';
+import { boundedToolResult, CHANGE_PREVIEW_SATISFIED_NOTE, CONTEXT_FULL_NOTE, MAX_TOOL_CALLS, MAX_TOOL_LOOP_MS, MAX_TOOL_ROUNDS, MAX_UNPRODUCTIVE_TOOL_ROUNDS, MIN_TOOL_ROOM_CHARS, TOOL_BUDGET_EXHAUSTED_NOTE, toolCallArgumentCost, toolResultEvidenceKey, toolResultForModel } from './tools';
 import type { ToolDef } from './tool-contracts';
 import { summarizeToolCall, TOOL_DEFS } from './tool-contracts';
 import {
@@ -198,9 +198,27 @@ export interface StreamChatOpts {
   pageRid?: string;
   /** Evaluation/diagnostic seam. Production leaves prefetch enabled. */
   simpleChangePrefetch?: boolean;
-  /** Evaluation/diagnostic seam. `false` hides discovery tools on the initial
-   * turn while retaining the typed terminal Change Ticket tool. */
-  toolPolicy?: { initialTools: boolean };
+  /** Evaluation/diagnostic seam. Production leaves it unset. `initialTools:
+   * false` hides discovery tools on the initial turn while retaining the typed
+   * terminal Change Ticket tool. The optional fields let an evaluation offer a
+   * smaller tool surface through this same loop:
+   * - `modelTools`: offer only these read-only tools, by name.
+   * - `toolDescriptions`: replace the description of an offered tool.
+   * - `noForcedToolChoice`: never force or require a tool choice.
+   * - `plainLimits`: stop only at this call count or elapsed time; the round
+   *   and stagnation limits are off. Both are clamped to the production
+   *   ceilings (MAX_TOOL_CALLS, MAX_TOOL_LOOP_MS), and the context-window
+   *   room, the abort signal and the handler deadline always apply, so the
+   *   seam can only make a turn smaller, never longer or larger.
+   * Production (handlers/ai.ts) never sets toolPolicy; the private evaluation
+   * harness does. */
+  toolPolicy?: {
+    initialTools: boolean;
+    modelTools?: readonly string[];
+    toolDescriptions?: Readonly<Record<string, string>>;
+    noForcedToolChoice?: boolean;
+    plainLimits?: { maxToolCalls: number; maxLoopMs: number };
+  };
   onEvent: (e: AiChatEvent) => void;
   executeTool: ExecuteTool;
   /** Production-only final-ticket Preview. Unlike investigative preview_ec,
@@ -290,6 +308,7 @@ export async function streamChat(opts: StreamChatOpts): Promise<AiTurnMetrics> {
       prefetchEnabled: opts.simpleChangePrefetch !== false,
       maxInputTokens: meta.maxInputTokens,
       maxOutputTokens: meta.maxOutputTokens,
+      ...(meta.contextWindowTokens !== undefined ? { contextWindowTokens: meta.contextWindowTokens } : {}),
       onEvent: opts.onEvent,
       executeTool: opts.executeTool,
       signal: opts.signal,
@@ -436,7 +455,13 @@ function mergePrefetchMetrics(
 
 function modelToolAllowed(opts: EffectiveStreamChatOpts, name: string): boolean {
   const allowed = opts.turn.allowedModelTools;
-  return !allowed || allowed.includes(name);
+  const offered = opts.toolPolicy?.modelTools;
+  return (!allowed || allowed.includes(name)) && (!offered || offered.includes(name));
+}
+
+function offeredModelTool(opts: EffectiveStreamChatOpts, tool: ToolDef): ToolDef {
+  const description = opts.toolPolicy?.toolDescriptions?.[tool.name];
+  return description ? { ...tool, description } : tool;
 }
 
 function proposalFromTicket(ticket: string): AiChangeProposal | null {
@@ -553,6 +578,13 @@ function withAutomaticTools(metrics: AiTurnMetrics, state: AutomaticToolState): 
   };
 }
 
+/** An evaluation's plain limits, never above the production ceilings. */
+export function plainToolLimits(limits: { maxToolCalls: number; maxLoopMs: number } | undefined): { maxToolCalls: number; maxLoopMs: number } | undefined {
+  if (!limits) return undefined;
+  const whole = (value: number, ceiling: number) => (Number.isFinite(value) ? Math.max(0, Math.min(ceiling, Math.floor(value))) : ceiling);
+  return { maxToolCalls: whole(limits.maxToolCalls, MAX_TOOL_CALLS), maxLoopMs: whole(limits.maxLoopMs, MAX_TOOL_LOOP_MS) };
+}
+
 /** The shared tool loop, driven by two dialect closures. `runTurn` streams one
  *  provider turn (appending the assistant message to its own message array) and
  *  returns the tool calls it requested; `appendResults` records the tool
@@ -578,6 +610,12 @@ async function runToolLoop(
   let limitReason: AiTurnMetrics['limitReason'];
   let notedFinal = false;
   let goalSatisfied = false;
+  // What the model's window still holds for tool results this turn, in
+  // characters (context-budget.ts toolCharacterBudget). Every result and
+  // call argument spends it; a page is cut to fit, and the loop stops when
+  // too little is left.
+  let toolRoom = opts.turn.toolCharacterBudget;
+  const plain = plainToolLimits(opts.toolPolicy?.plainLimits);
   const tools: AiTurnMetrics['tools'] = [];
   const priorResults = new Map<string, string>();
   const successfulEvidence = new Set<string>();
@@ -602,7 +640,11 @@ async function runToolLoop(
   for (;;) {
     if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const elapsed = Date.now() - started;
-    if (used >= MAX_TOOL_CALLS) limitReason = 'calls';
+    if (toolRoom < MIN_TOOL_ROOM_CHARS) limitReason = 'context';
+    else if (plain) {
+      if (used >= plain.maxToolCalls) limitReason = 'calls';
+      else if (elapsed >= plain.maxLoopMs) limitReason = 'time';
+    } else if (used >= MAX_TOOL_CALLS) limitReason = 'calls';
     else if (toolRounds >= MAX_TOOL_ROUNDS) limitReason = 'rounds';
     else if (elapsed >= MAX_TOOL_LOOP_MS) limitReason = 'time';
     else if (unproductiveRounds >= MAX_UNPRODUCTIVE_TOOL_ROUNDS) limitReason = 'stagnation';
@@ -610,7 +652,7 @@ async function runToolLoop(
     // On the forced tools-off turn, tell the model WHY tools vanished so it
     // answers instead of emitting tool-call syntax as plain text (Issue A).
     if (!allowTools && !notedFinal) {
-      appendFinalNote(goalSatisfied ? CHANGE_PREVIEW_SATISFIED_NOTE : TOOL_BUDGET_EXHAUSTED_NOTE);
+      appendFinalNote(goalSatisfied ? CHANGE_PREVIEW_SATISFIED_NOTE : limitReason === 'context' ? CONTEXT_FULL_NOTE : TOOL_BUDGET_EXHAUSTED_NOTE);
       notedFinal = true;
       if (!goalSatisfied) budgetExhausted = true;
     }
@@ -630,21 +672,35 @@ async function runToolLoop(
     // Parallel tool use: every call of one round runs at once (all tools are
     // read-only), and all results go back to the provider in one message.
     // The budget is assigned in request order before anything runs.
-    const planned = toolCalls.map(requestedCall => {
+    const callCeiling = plain?.maxToolCalls ?? MAX_TOOL_CALLS;
+    const counted = toolCalls.map(requestedCall => {
       const call = normalizeRidInputs(requestedCall);
-      const withinBudget = used < MAX_TOOL_CALLS;
+      const withinBudget = used < callCeiling;
       if (withinBudget) used++;
       else budgetExhausted = true;
       return { call, summary: summarizeToolCall(call), withinBudget };
     });
+    // The room left is shared by this round's calls; a call whose share is
+    // too small is not run (the model is told why).
+    const running = counted.filter(item => item.withinBudget).length;
+    const share = running ? Math.floor(toolRoom / running) : 0;
+    const planned = counted.map(item => {
+      const cap = share - toolCallArgumentCost(item.call);
+      const roomy = cap >= MIN_TOOL_ROOM_CHARS;
+      if (item.withinBudget && !roomy) budgetExhausted = true;
+      return { ...item, cap, noRoom: item.withinBudget && !roomy, withinBudget: item.withinBudget && roomy };
+    });
     for (const { call, summary } of planned) opts.onEvent({ kind: 'tool-start', name: call.name, summary });
     if (planned.some(item => item.withinBudget)) onPhase('model-tool');
-    const executed = await Promise.all(planned.map(async ({ call, withinBudget }) => {
-      if (!withinBudget) return { result: { content: TOOL_BUDGET_EXHAUSTED_NOTE, isError: true } as ToolResult, durationMs: 0 };
+    const executed = await Promise.all(planned.map(async ({ call, withinBudget, noRoom, cap }) => {
+      if (!withinBudget) return { result: { content: noRoom ? CONTEXT_FULL_NOTE : TOOL_BUDGET_EXHAUSTED_NOTE, isError: true } as ToolResult, durationMs: 0 };
       const callStarted = Date.now();
-      const result = boundedToolResult(await opts.executeTool(call, opts.signal));
+      const result = boundedToolResult(await opts.executeTool(call, opts.signal), cap);
       return { result, durationMs: Date.now() - callStarted };
     }));
+    for (let index = 0; index < planned.length; index++) {
+      toolRoom -= toolCallArgumentCost(planned[index].call) + toolResultForModel(executed[index].result, planned[index].call.name).length;
+    }
     if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     for (let index = 0; index < planned.length; index++) {
       const { call, summary } = planned[index];
@@ -930,8 +986,9 @@ async function runProviderChat(
         const preparedChoice = !!opts.turn.prefetch?.providerPlan && !structuredFinal;
         const finalOnly = structuredFinal;
         const selectable = allowTools && opts.toolPolicy?.initialTools !== false
-          ? TOOL_DEFS.filter(tool => modelToolAllowed(opts, tool.name))
+          ? TOOL_DEFS.filter(tool => modelToolAllowed(opts, tool.name)).map(tool => offeredModelTool(opts, tool))
           : [];
+        const forcing = opts.toolPolicy?.noForcedToolChoice !== true;
         const terminal = preparedChoice
           ? [answerUserDef(), submitChangeTicketDef(true)]
           : allowTools
@@ -939,9 +996,11 @@ async function runProviderChat(
             : [];
         const turn = await conversation.requestTurn({
           tools: finalOnly ? terminal : [...selectable, ...terminal],
-          ...(finalOnly
-            ? { forceTool: SUBMIT_CHANGE_TICKET }
-            : preparedChoice ? { requireTool: true } : {}),
+          ...(!forcing
+            ? {}
+            : finalOnly
+              ? { forceTool: SUBMIT_CHANGE_TICKET }
+              : preparedChoice ? { requireTool: true } : {}),
         });
         state.providerFirstByteMs ??= turn.timing.firstByteMs;
         if (turn.timing.firstOutputMs !== undefined) {

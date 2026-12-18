@@ -326,6 +326,9 @@
    clipping ancestor / viewport top — tabs, header, breadcrumb): tuck the
    stub just inside the top-right corner so it stays fully visible. */
 .crev-label--edge-inside { top: 1px; right: 1px; left: auto; }
+/* A label member's badge: from the label's top-left; the layout pass
+   (content-badge-layout.ts) moves it to the end of the label's text line. */
+.crev-label.crev-label--text-end { top: 0; left: 0; right: auto; }
 /* A copy landed: a brief violet ring. The toast says what was copied. */
 .crev-label--copied .crev-stub {
   border-color: #8a3ffc;
@@ -398,7 +401,7 @@
    * NOTE: keep this closing marker — an unclosed table here once swallowed the
    * z-index/background/shadow below and the card rendered under the badges. */
   z-index: 2147483644;
-  width: 300px;
+  width: 360px;
   color: #161616;
   font: 12px/1.4 'Inter', system-ui, sans-serif;
   /* Interactive card: copy rows + the open button need real pointer events.
@@ -1013,3 +1016,115 @@ body.crev-task-open #crev-tooltip.crev-overlay-blocked {
 .crev-label--linked.crev-label--fit .crev-meta > :not(.crev-cascade) { display: none; }
 .crev-label--linked.crev-label--compact .crev-tile,
 .crev-label--linked.crev-label--fit .crev-tile { border-radius: 3px 0 0 3px; }
+
+/* ── Input view members (content-input-members.ts) ────────────────────
+   A badge on each rendered button, label or input of an input view. Its
+   position is the shared badge rule above (absolute, inline-safe). The
+   type's `</>` square is not shown on a member badge: the small code mark
+   inside the stub says the member HAS code, and a click on the badge opens
+   it. */
+.crev-input-member-label .crev-meta > .crev-sub--code { display: none; }
+/* The code mark: the side panel's 12 px glyph in the violet of the code
+   squares, its own part of the stub. In the pill it follows the name (whose
+   8 px padding is its left inset) with 4 px to the stub's edge. */
+.crev-member-code {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0 4px 0 0;
+  color: #8a3ffc;
+}
+.crev-member-code svg { width: 12px; height: 12px; display: block; }
+/* The tile alone (compact, fit) is the pill without its name: the tile fills
+   the stub's left end as in the pill (outer corners round, inner edge
+   straight) and the mark is a 20 px part beside it, 4 px each side, as wide
+   as the tile itself. Without code the tile fills the whole stub. */
+.crev-input-member-label.crev-label--fit .crev-stub:has(.crev-member-code) .crev-tile,
+.crev-input-member-label.crev-label--compact .crev-stub:has(.crev-member-code) .crev-tile { border-radius: 3px 0 0 3px; }
+.crev-input-member-label.crev-label--fit .crev-member-code,
+.crev-input-member-label.crev-label--compact .crev-member-code { padding: 0 4px; }
+/* The dot has no room for the mark: a member with code gets a violet rim
+   instead of the white one. */
+.crev-label--dot .crev-member-code { display: none; }
+.crev-input-member-label.crev-label--dot .crev-stub:has(.crev-member-code) {
+  border: 2px solid #8a3ffc;
+}
+/* Member card and an input view's member list: light, the shared card shell. */
+.crev-mcard-code { padding: 4px 8px 0; }
+.crev-mcard-prop { font-size: 11px; line-height: 16px; color: #525252; padding: 0 0 4px; }
+.crev-mcard-note { font-size: 11px; line-height: 16px; color: #6f6f6f; padding: 2px 0; }
+#crev-tooltip .ow-code {
+  /* Light Extended Code colours (the extension's --ec-* tokens are not in the page). */
+  --ec-kw: #7a2ed8; --ec-ctx: #4f56c9; --ec-bool: #a8197f; --ec-null: #5d6272; --ec-str: #2b6c1d;
+  --ec-num: #a63c00; --ec-cmt: #5d6272; --ec-op: #585b6b; --ec-style: #85540f; --ec-date: #05638d;
+  --ec-global: #0f6b6c; --ec-agg: #a63c00; --ec-tx: #a63c00; --ec-tbl: #2b6c1d; --ec-read: #1450d0;
+  --ec-class: #85540f; --ec-idspace: #13697a; --ec-prop: #8f4c41; --ec-expr: #13697a;
+  margin: 0; padding: 4px 0; background: #f4f4f4; border-left: 2px solid #8a3ffc; border-radius: 0 4px 4px 0;
+  font: 400 11px/16px 'JetBrains Mono', 'SF Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  color: #161616; overflow: hidden;
+}
+#crev-tooltip .ow-ln { display: flex; }
+#crev-tooltip .ow-ln .n { flex: none; width: 22px; padding-right: 6px; text-align: right; color: #8d8d8d; user-select: none; }
+/* In the page's card nothing is cut: a long line, ID or reference wraps. */
+#crev-tooltip .ow-ln .c { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#crev-tooltip .crev-tt-v { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+#crev-tooltip .crev-tt-cprow { align-items: baseline; padding-top: 4px; padding-bottom: 4px; min-height: 24px; }
+#crev-tooltip .crev-tt-nm { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+#crev-tooltip .s-kw { color: var(--ec-kw); font-weight: 500; }
+#crev-tooltip .s-ctx { color: var(--ec-ctx); }
+#crev-tooltip .s-bool { color: var(--ec-bool); }
+#crev-tooltip .s-null { color: var(--ec-null); font-style: italic; }
+#crev-tooltip .s-style { color: var(--ec-style); }
+#crev-tooltip .s-date { color: var(--ec-date); }
+#crev-tooltip .s-global { color: var(--ec-global); }
+#crev-tooltip .s-agg { color: var(--ec-agg); font-weight: 700; }
+#crev-tooltip .s-tx { color: var(--ec-tx); font-weight: 700; }
+#crev-tooltip .s-tbl { color: var(--ec-tbl); }
+#crev-tooltip .s-read { color: var(--ec-read); }
+#crev-tooltip .s-class { color: var(--ec-class); font-weight: 700; }
+#crev-tooltip .s-idspace { color: var(--ec-idspace); }
+#crev-tooltip .s-prop { color: var(--ec-prop); }
+#crev-tooltip .s-expr { color: var(--ec-expr); text-decoration: underline dotted; text-underline-offset: 3px; }
+#crev-tooltip .s-op { color: var(--ec-op); }
+#crev-tooltip .s-str { color: var(--ec-str); }
+#crev-tooltip .s-num { color: var(--ec-num); }
+#crev-tooltip .s-cmt { color: var(--ec-cmt); font-style: italic; }
+.crev-mlist { padding: 4px 4px 0; border-top: 1px solid #e0e0e0; margin-top: 4px; }
+.crev-mlist-hd { font-size: 11px; line-height: 16px; color: #525252; padding: 2px 8px 4px; }
+/* A row: the member (a click opens its code, else the object window), then
+   its two ways in, one click each: the code (violet, only with code) and the
+   object window. Both columns keep their place on every row. */
+.crev-mlist-row {
+  display: flex; align-items: center; gap: 2px;
+  width: 100%; min-height: 24px; padding: 0 4px 0 0; box-sizing: border-box;
+  border-radius: 4px;
+}
+.crev-mlist-row:hover { background: #f4f4f4; }
+.crev-mlist-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px;
+  min-height: 24px; padding: 2px 4px 2px 8px; box-sizing: border-box;
+  border: 0; border-radius: 4px; background: transparent; color: #161616;
+  font: inherit; text-align: left; cursor: pointer;
+}
+.crev-mlist-main:focus-visible, .crev-mlist-act:focus-visible { outline: 2px solid #8a3ffc; outline-offset: -2px; }
+.crev-mlist-row--nested .crev-mlist-main { padding-left: 24px; }
+.crev-mlist-act {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: #6f6f6f; cursor: pointer;
+}
+.crev-mlist-act:hover { background: rgba(22,22,22,.08); color: #161616; }
+.crev-mlist-act svg { width: 12px; height: 12px; display: block; }
+.crev-mlist-act--none { cursor: default; }
+.crev-mlist-act.crev-mlist-code { color: #8a3ffc; }
+.crev-mlist-act.crev-mlist-code:hover { color: #6929c4; }
+.crev-mlist-row--hidden .crev-mlist-nm { color: #6f6f6f; }
+.crev-mlist-glyph {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 16px; height: 16px; border-radius: 3px; color: #fff; background: #707070;
+}
+.crev-mlist-glyph svg { width: 10px; height: 10px; display: block; }
+.crev-mlist-nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.crev-mlist-tag { flex: none; font-size: 10.5px; color: #6f6f6f; border: 1px solid #c6c6c6; border-radius: 999px; padding: 0 6px; line-height: 14px; }
+

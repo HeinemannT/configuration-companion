@@ -3,12 +3,17 @@
  * worker reports a step with a count where one is known (handlers/atlas.ts,
  * ATLAS_PROGRESS); the page words it. Everything here is pure.
  *
- *  1. properties: the reference properties and the types they are on (one script);
- *  2. held: per type, what its references hold and how many objects fill them;
- *  3. counts: the objects of the types that are only referenced.
+ *  1. properties: the configured reference properties and the types they are on (one script);
+ *  2. builtin: the built-in types and their built-in references (BMP's field
+ *     description, one request per type; builtin.ts);
+ *  3. held: per type, what its references hold and how many objects fill them;
+ *  4. counts: the objects of the types that are only referenced or have no
+ *     connection (a few types per script).
  */
 
-export type AtlasReadStep = 'properties' | 'held' | 'counts';
+import { readDate } from '../read-date';
+
+export type AtlasReadStep ='properties' | 'builtin' | 'held' | 'counts';
 
 export interface AtlasReadProgress {
   step: AtlasReadStep;
@@ -19,14 +24,15 @@ export interface AtlasReadProgress {
   startedAt: number;
 }
 
-const STEPS: readonly AtlasReadStep[] = ['properties', 'held', 'counts'];
+const STEPS: readonly AtlasReadStep[] = ['properties', 'builtin', 'held', 'counts'];
 const STEP_TEXT: Record<AtlasReadStep, string> = {
   properties: 'Reference properties',
+  builtin: 'Built-in types',
   held: 'What the references hold',
   counts: 'Objects per type',
 };
-/** The share of the whole read each step takes, measured on Steadfast: step 2 is most of it. */
-const WEIGHT: Record<AtlasReadStep, [number, number]> = { properties: [0, 0.08], held: [0.08, 0.88], counts: [0.88, 1] };
+/** The share of the whole read each step takes: the held step is most of it (measured on Steadfast before the built-in step; its share is an estimate). */
+const WEIGHT: Record<AtlasReadStep, [number, number]> = { properties: [0, 0.06], builtin: [0.06, 0.2], held: [0.2, 0.9], counts: [0.9, 1] };
 
 const num = (n: number) => n.toLocaleString('en-US');
 
@@ -37,7 +43,7 @@ export function progressShare(p: AtlasReadProgress): number {
   return a + (b - a) * inStep;
 }
 
-/** "Step 2 of 3: What the references hold, 12 of 140 types". */
+/** "Step 3 of 4: What the references hold, 12 of 140 types". */
 export function progressLine(p: AtlasReadProgress): string {
   const step = `Step ${STEPS.indexOf(p.step) + 1} of ${STEPS.length}: ${STEP_TEXT[p.step]}`;
   return p.total > 0 ? `${step}, ${num(p.done)} of ${num(p.total)} ${p.total === 1 ? 'type' : 'types'}` : step;
@@ -52,19 +58,12 @@ export function elapsedText(ms: number): string {
   return `${m} min ${Math.round(s - m * 60)} s`;
 }
 
-/** "284 types, 1,912 references, read in 6.2 s"; without a time, the counts only. */
-export function readSummary(types: number, references: number, readMs?: number | null): string {
-  const counts = `${num(types)} ${types === 1 ? 'type' : 'types'}, ${num(references)} ${references === 1 ? 'reference' : 'references'}`;
-  return readMs != null ? `${counts}, read in ${elapsedText(readMs)}` : counts;
-}
-
-/** "as of 14:32" on the day of the read, else "as of 19 Nov 14:32". */
-export function asOf(at: number, now: number = Date.now()): string {
-  const d = new Date(at), n = new Date(now);
-  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  if (d.toDateString() === n.toDateString()) return `as of ${time}`;
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return `as of ${d.getDate()} ${months[d.getMonth()]} ${time}`;
+/** "284 types · 1,912 references · read 19 Nov 14:32": the date in the form
+ *  every dated thing on the page uses (readDate); how long the read took is
+ *  on the refresh card. Without a date, the counts only. */
+export function readSummary(types: number, references: number, readAt?: number | null): string {
+  const counts = `${num(types)} ${types === 1 ? 'type' : 'types'} · ${num(references)} ${references === 1 ? 'reference' : 'references'}`;
+  return readAt != null ? `${counts} · read ${readDate(readAt)}` : counts;
 }
 
 /**

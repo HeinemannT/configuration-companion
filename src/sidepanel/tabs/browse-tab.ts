@@ -31,6 +31,11 @@ import {
 import * as V from './browse/view';
 import { announce } from '../announce';
 import { locateLine, locateRequest, type LocateAnswer } from '../../lib/locate-plan';
+import { peekLine, type InputMemberCode } from '../../lib/input-member-code';
+
+/** Types whose members Browse lists right under the current row, each with
+ *  its code. Every other open input view lists its members as well. */
+export const MEMBER_HOLDER_TYPES: ReadonlySet<string> = new Set(['InputView', 'InputSet', 'ButtonGroup']);
 
 /** How long a page may report "no object" before its tree is cleared. */
 const PAGE_LEAVE_GRACE = 600;
@@ -96,6 +101,9 @@ export class BrowseTab implements Tab {
   /** The request id of the last locate asked for: answers to any other
    *  request (also an older click on the same row) are late and dropped. */
   private lastLocate = 0;
+  /** Members of input views / input sets the position was on (read once per
+   *  object and connection; an object read, never Extended Code). */
+  private readonly members = new Map<string, { status: 'loading' | 'ready' | 'error'; members: InputMemberCode[]; error?: string }>();
 
   constructor(private readonly send: SendFn, private readonly onOpen: (rid: string) => void) {
     this.src = new BrowseSource(send);
@@ -156,13 +164,20 @@ export class BrowseTab implements Tab {
       case 'ACTIVITY_ENTRY':
         // A save changes structure or names: the page's tree is re-read, once
         // per burst of saves while Browse is shown, else when it is shown next.
-        if (msg.entry.category === 'change' && msg.entry.level === 'success') this.treesChanged();
+        if (msg.entry.category === 'change' && msg.entry.level === 'success') { this.members.clear(); this.treesChanged(); }
         return false;
       case 'FAVORITES_DATA':
         return true;
       case 'INSPECT_STATE':
         return this.picking;
+      case 'INPUT_MEMBERS_DATA': {
+        if (!msg.rid || !this.members.has(msg.rid)) return false;
+        this.members.set(msg.rid, msg.ok ? { status: 'ready', members: msg.members } : { status: 'error', members: [], ...(msg.error ? { error: msg.error } : {}) });
+        // Any input view open in the tree shows its members: draw again.
+        return true;
+      }
       case 'PROFILE_SWITCHED':
+        this.members.clear();
         this.src.reset();
         this.treesStale = false;
         if (this.refreshTimer) { clearTimeout(this.refreshTimer); this.refreshTimer = null; }
@@ -475,15 +490,52 @@ export class BrowseTab implements Tab {
     const ctx = S.context;
     const tplCount = nodes.filter(n => n.group === 1).length;
     const tplOpen = this.templateIsOpen();
-    for (const raw of visibleTree(nodes, collapsed)) {
-      if (raw.group === 1) break;
-      out.push(this.treeRow(raw, collapsed, cur, ctx));
+    // The current input view / input set shows its members expanded right
+    // under its row, each with its code (they replace that row's branch).
+    const holder = ctx?.rid && cur === ctx.rid && MEMBER_HOLDER_TYPES.has(ctx.type ?? '') ? ctx.rid : null;
+    if (ctx?.rid && !holder && MEMBER_HOLDER_TYPES.has(ctx.type ?? '')) {
+      // Not in the listed tree (the 24 cap, another tab): its block leads.
+      out.push(V.group(ctx.name || ctx.businessId || 'Current object'));
+      out.push(...this.memberBlock(ctx.rid, 0));
     }
+    // The rows of one group (0: the page's tree, 1: "Presented by"). The
+    // holder shows its members in place of its branch, in either group.
+    let membersShown = false;
+    const rowsOf = (group: number): HTMLElement[] => {
+      const rows: HTMLElement[] = [];
+      let skipBelow: number | null = null;
+      for (const raw of visibleTree(nodes, collapsed)) {
+        if (raw.group !== group) continue;
+        if (skipBelow !== null) {
+          if (raw.depth > skipBelow) continue;
+          skipBelow = null;
+        }
+        if (raw.rid === holder && !membersShown) {
+          membersShown = true;
+          rows.push(V.treeRow({ ...this.withCtxId(raw, ctx), kids: 0 }, { expanded: true, current: true, selected: this.selected === `t:${raw.rid}` }));
+          rows.push(...this.memberBlock(raw.rid, raw.depth + 1));
+          skipBelow = raw.depth;
+          continue;
+        }
+        // Any other open input view: once read, its members right under it
+        // too, in place of the input set (and button group) levels of its
+        // branch. Until then (or when the read fails) its branch shows.
+        if (raw.type === 'InputView' && raw.kids > 0 && !collapsed.has(raw.rid) && raw.rid !== holder && this.membersReady(raw.rid)) {
+          rows.push(this.treeRow(raw, collapsed, cur, ctx));
+          rows.push(...this.memberBlock(raw.rid, raw.depth + 1));
+          skipBelow = raw.depth;
+          continue;
+        }
+        rows.push(this.treeRow(raw, collapsed, cur, ctx));
+      }
+      return rows;
+    };
+    out.push(...rowsOf(0));
     if (presented === 'loading' || (presented === 'loaded' && tplCount)) {
       out.push(V.toggleGroup('tpl', 'Presented by', presented === 'loading' ? null : tplCount, tplOpen, presented === 'loading'));
       if (tplOpen) {
         if (presented === 'loading') out.push(V.status('Reading the template'));
-        else for (const raw of visibleTree(nodes, collapsed)) if (raw.group === 1) out.push(this.treeRow(raw, collapsed, cur, ctx));
+        else out.push(...rowsOf(1));
       }
     } else if (presented && presented !== 'loaded') {
       out.push(V.group('Presented by'));
@@ -492,9 +544,54 @@ export class BrowseTab implements Tab {
     return out;
   }
 
+  /** A data object's read can lack its ID; the position may know it. */
+  private withCtxId(raw: BrowseNode, ctx: typeof S.context): BrowseNode {
+    return !raw.businessId && ctx?.rid === raw.rid && ctx.businessId ? { ...raw, businessId: ctx.businessId } : raw;
+  }
+
+  /** Whether an input view's members are read and there are some (asked
+   *  for on first sight). */
+  private membersReady(rid: string): boolean {
+    if (!this.members.has(rid)) {
+      if (!this.avail().tree) return false;
+      this.members.set(rid, { status: 'loading', members: [] });
+      this.send({ type: 'READ_INPUT_MEMBERS', rid });
+    }
+    const entry = this.members.get(rid)!;
+    return entry.status === 'ready' && entry.members.length > 0;
+  }
+
+  /** The member rows of an input view / input set (asked for on first sight). */
+  private memberBlock(rid: string, depth: number): HTMLElement[] {
+    let entry = this.members.get(rid);
+    if (!entry) {
+      if (!this.avail().tree) return [];
+      entry = { status: 'loading', members: [] };
+      this.members.set(rid, entry);
+      this.send({ type: 'READ_INPUT_MEMBERS', rid });
+    }
+    if (entry.status === 'loading') return [V.memberNote('Reading the members', depth, true)];
+    if (entry.status === 'error') return [V.memberNote('The members could not be read.', depth, false)];
+    if (!entry.members.length) return [V.memberNote('No members.', depth, false)];
+    return entry.members.map(m => V.memberRow({
+      rid: m.rid, type: m.type, name: m.name, businessId: m.businessId,
+      peek: peekLine(m),
+      ...(m.main ? { prop: m.main.prop } : {}),
+      depth: depth + (m.parent ? 1 : 0),
+    }, this.selected === `m:${m.rid}`));
+  }
+
+  /** Open a member's main code in the Extended Code editor. */
+  private openMemberCode(rid: string): void {
+    for (const e of this.members.values()) {
+      const m = e.members.find(x => x.rid === rid);
+      if (m?.main) { this.send({ type: 'OPEN_EDITOR', rid, property: m.main.prop }); return; }
+    }
+    this.open(rid);
+  }
+
   private treeRow(raw: BrowseNode, collapsed: ReadonlySet<string>, cur: string | null, ctx: typeof S.context): HTMLElement {
-    // A data object's read can lack its ID; the position may know it.
-    const n = !raw.businessId && ctx?.rid === raw.rid && ctx.businessId ? { ...raw, businessId: ctx.businessId } : raw;
+    const n = this.withCtxId(raw, ctx);
     return V.treeRow(n, { expanded: !collapsed.has(n.rid), current: n.rid === cur, selected: this.selected === `t:${n.rid}` });
   }
 
@@ -688,6 +785,7 @@ export class BrowseTab implements Tab {
     if (key === 'more') { this.more(); return; }
     if (key === 'code') { this.handOff(); return; }
     const rid = key.slice(key.indexOf(':') + 1);
+    if (key.startsWith('m:')) { this.openMemberCode(rid); return; }
     if (rid) this.open(rid);
   }
 
@@ -787,6 +885,13 @@ export class BrowseTab implements Tab {
         case 'more': this.selected = 'more'; this.userMoved = true; this.keyDriven = false; this.more(); return;
         case 'code': this.handOff(); return;
         case 'open': e.stopPropagation(); this.open(rid); return;
+        case 'mcode': {
+          e.stopPropagation();
+          this.selected = a.closest<HTMLElement>('[data-key]')?.dataset.key ?? null;
+          this.markSelection();
+          this.openMemberCode(rid);
+          return;
+        }
         case 'copy': e.stopPropagation(); this.copy(rid, (e as MouseEvent).shiftKey, a); return;
         case 'copyid': e.stopPropagation(); this.copy(rid, (e as MouseEvent).shiftKey, a); return;
         case 'locate': e.stopPropagation(); this.locate(rid, a.closest<HTMLElement>('[data-key]')?.dataset.key ?? null); return;

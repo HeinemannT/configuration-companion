@@ -15,6 +15,8 @@ import { copyIdentity } from './content-copy';
 import { updateLabels } from './content-overlays';
 import { objectName } from './content-object-name';
 import { sendToSW } from './lib/content-port';
+import { buildMemberCard, buildMemberList, memberRows, type MemberOnPage } from './content-member-card';
+import { listMembersOf, listedMembers, MEMBER_LABEL_CLASS, memberCodeLoading, memberIsEmpty, openMember, openMemberWindow } from './content-input-members';
 
 /** Layer of the hover card: above outlines and badges, below task surfaces
  *  and toasts (see the layer table in content-overlay.css). Set inline. */
@@ -217,6 +219,23 @@ export function showTooltipForElement(s: ContentState, el: HTMLElement, rid: str
   const enrichment = s.enrichments.get(rid);
   const type = enrichment?.type;
   const color = getTypeColor(type);
+  if (el.classList.contains(MEMBER_LABEL_CLASS)) {
+    // A member of an input view: its main expression, one click from the badge.
+    const code = s.memberCode.get(rid);
+    tooltip.setAttribute('aria-label', `Details of ${objectName(rid, enrichment)}`);
+    render(tooltip, buildMemberCard(
+      { rid, name: enrichment?.name, type, businessId: enrichment?.businessId },
+      code,
+      memberCodeLoading(s, rid),
+      {
+        onCopy: async kind => (await copyIdentity({ rid, ...s.enrichments.get(rid) }, kind, { loading: !s.enrichments.get(rid) })).ok,
+        onOpenFull: () => openObject(rid, s.enrichments.get(rid)),
+        ...(code?.main ? { onOpenCode: () => openMember(s, rid) } : {}),
+      },
+    ));
+    placeTooltip(s, tooltip, el);
+    return;
+  }
   // Open EC only for code-bearing types; route to the studio when the type
   // has one (CVO / TextElement), else the floating editor — same rule the
   // stub's code square uses.
@@ -235,6 +254,7 @@ export function showTooltipForElement(s: ContentState, el: HTMLElement, rid: str
       rid,
       color,
       showCopyLegend: true,
+      hideRepeatedId: true,
     },
     {
       onRetryRead: () => {
@@ -279,6 +299,27 @@ export function showTooltipForElement(s: ContentState, el: HTMLElement, rid: str
         : undefined,
     },
   ));
+  // An input view lists its input set's members, each opening its code.
+  if (type === 'InputView') {
+    const body = tooltip.querySelector('.crev-tt-body');
+    const view = s.inputMembers.get(rid);
+    const listed = listedMembers(rid);
+    if (!view?.members.length && listed === undefined) void listMembersOf(s, rid).then(() => { if (s.tooltipLabelEl === el && el.isConnected) showTooltipForElement(s, el, rid); });
+    // A rendered member without a badge on the page says so: this list is its way in.
+    const onPage = (rid: string): MemberOnPage => document.querySelector(`.${MEMBER_LABEL_CLASS}[data-crev-label="${CSS.escape(rid)}"]`) ? 'badge' : memberIsEmpty(rid) ? 'empty' : 'none';
+    const rows = memberRows(view, s.memberCode, Array.isArray(listed) ? listed : undefined, onPage);
+    if (body && (rows.length || listed !== 'failed')) {
+      body.append(buildMemberList(rows, listed === 'loading' || listed === undefined, {
+        openCode: row => openMember(s, row.rid),
+        openWindow: row => openMemberWindow(s, row.rid),
+      }));
+    }
+  }
+  placeTooltip(s, tooltip, el);
+}
+
+/** Show the rendered card next to its badge, inside the viewport. */
+function placeTooltip(s: ContentState, tooltip: HTMLElement, el: HTMLElement): void {
   tooltip.style.top = '-9999px';
   tooltip.style.left = '-9999px';
   tooltip.style.maxHeight = '';
@@ -291,7 +332,10 @@ export function showTooltipForElement(s: ContentState, el: HTMLElement, rid: str
   if (card) fitCardLegend(card);
 
   const ttRect = tooltip.getBoundingClientRect();
-  const place = placeCard(el.getBoundingClientRect(), ttRect.width, ttRect.height, window.innerWidth, window.innerHeight);
+  // The badge's own element: the card keeps off it where it can (a card over
+  // the button or label it describes hides what it is about).
+  const target = el.classList.contains('crev-page-label') ? null : el.parentElement?.getBoundingClientRect() ?? null;
+  const place = placeCard(el.getBoundingClientRect(), ttRect.width, ttRect.height, window.innerWidth, window.innerHeight, target);
   tooltip.style.top = `${place.top}px`;
   tooltip.style.left = `${place.left}px`;
   tooltip.style.maxHeight = place.maxHeight ? `${place.maxHeight}px` : '';
@@ -338,12 +382,36 @@ export interface CardPlacement {
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
 
-/** Where the card goes for a badge at `anchor`: below it, else above, else
- *  beside it, never over it while any side has room, always inside the
- *  viewport. Pure, for tests. */
-export function placeCard(anchor: Pick<DOMRect, 'top' | 'bottom' | 'left' | 'right'>, width: number, height: number, vw: number, vh: number): CardPlacement {
+/** How far the card may sit from its badge when it keeps off the badge's
+ *  element (past the element's edge): the pointer crosses at most this much
+ *  of the element on its way from the badge to the card. */
+const TARGET_REACH = 64;
+
+type Rect = Pick<DOMRect, 'top' | 'bottom' | 'left' | 'right'>;
+const hits = (a: Rect, b: Rect) => a.left < b.right - 1 && b.left + 1 < a.right && a.top < b.bottom - 1 && b.top + 1 < a.bottom;
+
+/** Where the card goes for a badge at `anchor`. With `target` (the badge's
+ *  element), first a place that does not cover it and stays near the badge:
+ *  above or below the element, or beside it. Else below the badge, else
+ *  above, else beside it, never over the badge while any side has room,
+ *  always inside the viewport. Pure, for tests. */
+export function placeCard(anchor: Rect, width: number, height: number, vw: number, vh: number, target?: Rect | null): CardPlacement {
   const g = CARD_GAP, m = CARD_MARGIN;
   const alignedLeft = clamp(anchor.left, m, vw - width - m);
+  if (target) {
+    const fits = (c: CardPlacement) => c.top >= m && c.top + height <= vh - m && c.left >= m && c.left + width <= vw - m
+      && !hits({ top: c.top, bottom: c.top + height, left: c.left, right: c.left + width }, target)
+      && !hits({ top: c.top, bottom: c.top + height, left: c.left, right: c.left + width }, anchor);
+    const top = clamp(Math.min(anchor.top, target.top), m, vh - height - m);
+    const tries: CardPlacement[] = [];
+    // Above: the badge hangs on the element's top edge.
+    if (anchor.top - target.top <= TARGET_REACH) tries.push({ top: Math.min(anchor.top, target.top) - g - height, left: alignedLeft, side: 'above' });
+    if (target.bottom - anchor.bottom <= TARGET_REACH) tries.push({ top: Math.max(anchor.bottom, target.bottom) + g, left: alignedLeft, side: 'below' });
+    if (target.right - anchor.right <= TARGET_REACH) tries.push({ top, left: Math.max(anchor.right, target.right) + g, side: 'right' });
+    if (anchor.left - target.left <= TARGET_REACH) tries.push({ top, left: Math.min(anchor.left, target.left) - g - width, side: 'left' });
+    const ok = tries.find(fits);
+    if (ok) return ok;
+  }
   if (anchor.bottom + g + height <= vh - m) return { top: anchor.bottom + g, left: alignedLeft, side: 'below' };
   if (anchor.top - g - height >= m) return { top: anchor.top - g - height, left: alignedLeft, side: 'above' };
   const top = clamp(anchor.top, m, vh - height - m);

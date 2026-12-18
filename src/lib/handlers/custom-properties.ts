@@ -42,12 +42,16 @@ import { frameMayWrite } from '../sender-trust';
 import { allowedSources, checkCustomChanges, editableReferenceSource, GATE_SCHEMA_MAX_AGE_MS, referenceDefinitions, typeSchema } from '../custom-property-gate';
 import {
   ABSENT, HISTORICAL_CUSTOM_WRITES, isEditKind, isReferenceKind, MAX_CUSTOM_CHANGES, ownValue, referenceRids, storedEquals, storedValue,
-  type AllowedObjects, type AllowedSource, type CustomChange,
+  type AllowedObjects, type AllowedSource, type CustomChange, type TypePropertySchema,
 } from '../property-schema';
 import type { FullObject } from '../object-read';
 import type { BmpClient } from '../bmp-client';
+import { loadLabelBundle, removeLabelBundle } from '../label-bundle-store';
+import { schemaLabels } from '../property-labels';
 
 const VALID_TYPE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+/** The language of the property labels: the window's own (English). */
+const LABEL_LANG = 'en';
 
 /** The values the window opened (`expect`, definition → canonical stored
  *  value) that the object read now differs from. Only definitions of the
@@ -98,9 +102,44 @@ register('FETCH_PROPERTY_SCHEMA', async (msg, respond, meta) => {
   if (!environmentMatches(ctx, msg.environment)) { fail(environmentMismatchError(ctx, msg.environment)); return; }
   if (typeof msg.className !== 'string' || !VALID_TYPE.test(msg.className)) { fail('Invalid type name'); return; }
   try {
-    const schema = await typeSchema(ctx.client, msg.className);
+    const client = ctx.client;
+    const schema = await typeSchema(client, msg.className);
+    // The texts this type's fields need from the stored label bundle (read
+    // from the server on the first need only). Without it the window shows
+    // tidy names and offers Refresh; the schema stands either way.
+    let labels: Pick<TypePropertySchema, 'labels' | 'labelsAt' | 'labelsError'>;
+    try {
+      const bundle = await loadLabelBundle(environment, LABEL_LANG, () => client.fetchLabelBundle(LABEL_LANG));
+      labels = { labels: schemaLabels(schema, bundle.labels), labelsAt: bundle.fetchedAt, ...(bundle.error ? { labelsError: bundle.error } : {}) };
+    } catch (e) {
+      labels = { labelsError: errorMessage(e) };
+    }
     if (!environmentMatches(ctxOf(meta), environment)) { fail(ENVIRONMENT_CHANGED_ERROR); return; }
-    respond({ type: 'PROPERTY_SCHEMA_RESULT', className: msg.className, ok: true, schema, environment });
+    respond({ type: 'PROPERTY_SCHEMA_RESULT', className: msg.className, ok: true, schema: { ...schema, ...labels }, environment });
+  } catch (e) {
+    fail(errorMessage(e));
+  }
+});
+
+/** Refresh: read the label bundle again now (a failed read keeps the stored
+ *  copy and says why). Remove: drop the stored copy. */
+register('PROPERTY_LABELS', async (msg, respond, meta) => {
+  const ctx = ctxOf(meta);
+  const environment = environmentToken(ctx);
+  const fail = (error: string) => respond({ type: 'PROPERTY_LABELS_RESULT', ok: false, error, environment });
+  if (!environmentMatches(ctx, msg.environment)) { fail(environmentMismatchError(ctx, msg.environment)); return; }
+  if (msg.action === 'remove') {
+    await removeLabelBundle(environment, LABEL_LANG);
+    respond({ type: 'PROPERTY_LABELS_RESULT', ok: true, environment });
+    return;
+  }
+  if (msg.action !== 'refresh') { fail('Unknown action'); return; }
+  const client = ctx.client;
+  if (!client) { fail('Not connected to BMP'); return; }
+  try {
+    const bundle = await loadLabelBundle(environment, LABEL_LANG, () => client.fetchLabelBundle(LABEL_LANG), true);
+    if (bundle.error) { fail(bundle.error); return; }
+    respond({ type: 'PROPERTY_LABELS_RESULT', ok: true, fetchedAt: bundle.fetchedAt, environment });
   } catch (e) {
     fail(errorMessage(e));
   }
@@ -204,7 +243,8 @@ register('APPLY_CUSTOM_CHANGES', async (msg, respond, meta) => {
     }
     const refs = members.size ? await client.resolveRefs([...members]) : new Map<string, string | Error>();
     const itemRef = (r: string) => { const v = refs.get(r); return typeof v === 'string' ? v : undefined; };
-    gate = checkCustomChanges(schema, changes, { itemRef, allowed, stored, ...(HISTORICAL_CUSTOM_WRITES ? { effectiveDate: todayIso() } : {}) });
+    const readKeys = new Set([...Object.keys(obj.props), ...Object.keys(obj.references)]);
+    gate = checkCustomChanges(schema, changes, { itemRef, allowed, stored, readKeys, object: obj, ...(HISTORICAL_CUSTOM_WRITES ? { effectiveDate: todayIso() } : {}) });
   } catch (e) {
     refuse(`The property schema could not be read: ${errorMessage(e)}`);
     return;

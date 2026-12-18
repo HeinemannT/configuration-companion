@@ -93,13 +93,15 @@ button.bw-grp:hover { background: var(--layer-01); }
 .bw-chev .ic { transition: transform 80ms; }
 .bw-chev.closed .ic { transform: rotate(-90deg); }
 /* The label is one line: the name, then the ID against the row's end (its
-   right edge is the same at every depth), both on one baseline. A short ID
-   stays whole. A long one (.mid, cut in two spans by view.ts) gives way
-   first, down to 10ch with an ellipsis in the middle (the full ID is in its
-   title), and only then does the name shorten, to no less than 8em. The
-   marker of the current row sits before the ID, so the ID keeps its place. */
-.bw-lbl { flex: 1 1 0; min-width: 0; height: 20px; display: flex; align-items: baseline; gap: var(--space-2); }
-.bw-nm { flex: 0 1 auto; min-width: min(8em, 100%); line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+   right edge is the same at every depth), both on one baseline. The name
+   comes first: where name and ID do not both fit, the ID leaves the line
+   (it wraps into the clipped second line) and the name shows whole; the ID
+   stays in the row's title and its copy action. Only a name longer than the
+   whole line is cut. A long ID that fits (.mid, cut in two spans by
+   view.ts) shortens in the middle. The marker of the current row sits
+   before the ID, so the ID keeps its place. */
+.bw-lbl { flex: 1 1 0; min-width: 0; height: 20px; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: baseline; column-gap: var(--space-2); overflow: hidden; }
+.bw-nm { flex: 0 1 auto; min-width: 0; max-width: 100%; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bw-nm.unnamed { color: var(--text-helper); }
 .bw-id { flex: 0 0 auto; min-width: 0; max-width: 60%; margin-left: auto; text-align: right; line-height: 20px; overflow: hidden; text-overflow: ellipsis; }
 .bw-id.mid { flex: 0 20 auto; display: flex; justify-content: flex-end; min-width: 10ch; overflow: visible; }
@@ -207,3 +209,18 @@ button.bw-grp:hover { background: var(--layer-01); }
 @media (prefers-reduced-motion: reduce) {
   .bw-sk i, .bw-spin, .bw-row.flash, .bw-row.locating [data-act="locate"]::after { animation: none; }
 }
+
+/* Members of an input view / input set, right under its row: the full name
+   (it wraps), the code mark, then the first line of the main code in mono
+   (one line, cut) or "No code". The row grows with its name. */
+.bw-row.bw-mem { height: auto; min-height: var(--bw-res-h); align-items: flex-start; padding-top: 4px; padding-bottom: 4px; }
+.bw-row.bw-mem.one { min-height: var(--ui-row-h); padding-top: 2px; padding-bottom: 2px; }
+.bw-mem > .bw-chev, .bw-mem > .kind { margin-top: 2px; }
+.bw-mem .bw-mline { display: flex; align-items: flex-start; gap: var(--space-1); min-width: 0; }
+.bw-mem .bw-nm { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; overflow: visible; }
+.bw-mem .bw-nm.code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+.bw-cmark { display: grid; flex: none; place-items: center; width: 16px; height: 20px; color: var(--brand); }
+.bw-mem .bw-acts { top: 2px; }
+.bw-peek { display: block; min-width: 0; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; line-height: 16px; color: var(--text-secondary); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.bw-peek.none { font-family: inherit; color: var(--text-helper); }
+.bw-memnote { padding-left: calc(var(--space-2) + var(--d, 0) * var(--ui-indent) + 20px); }

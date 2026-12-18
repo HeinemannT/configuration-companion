@@ -65,7 +65,7 @@ function mount(obj: FullObject, schema: TypePropertySchema, opts: { reads?: Full
   return { root, controller, run, src, review: () => reviewText, conflict: () => conflictText };
 }
 
-const row = (root: HTMLElement, key: string) => root.querySelector<HTMLElement>(`.ow-pr2[data-key="${key}"]`)!;
+const row = (root: HTMLElement, key: string) => root.querySelector<HTMLElement>(`.ow-mr[data-key="${key}"]`)!;
 const key = (el: Element, k: string, init: KeyboardEventInit = {}) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init }));
 
 beforeEach(() => { document.body.textContent = ''; });
@@ -86,73 +86,117 @@ describe('sections from the schema', () => {
     expect(score.reason).toBe('Calculated by Extended Code');
   });
 
-  it('draws the rows with a reason line only where the row cannot be edited', async () => {
+  it('draws the mask: groups in the order of their first property, a lock only where the row cannot be edited', async () => {
     const { root, controller } = mount(object(), await testSchema());
     await controller.open(RID);
     await flush();
-    expect([...root.querySelectorAll('.ow-ps-sec .ow-ps-h .t')].map(e => e.textContent)).toEqual(['General', 'Identity', 'Other', 'Scoring', 'Relations']);
-    expect(row(root, DEF.weight).querySelector('.ow-pbox')?.textContent).toContain('Not set');
-    expect(row(root, DEF.score).querySelector('.ow-preason')?.textContent).toBe('Calculated by Extended Code');
-    // A historical boolean is editable: a live switch, no reason line.
-    expect(row(root, DEF.enabled).querySelector('.ow-preason')).toBeNull();
+    expect([...root.querySelectorAll('.ow-mg .ow-mg-h .t')].map(e => e.textContent)).toEqual(['Identity', 'General', 'Scoring']);
+    // An empty number is a field with a quiet "Not set".
+    expect(row(root, DEF.weight).querySelector<HTMLInputElement>('input.ow-fld-in')?.placeholder).toBe('Not set');
+    expect(row(root, DEF.weight).querySelector<HTMLInputElement>('input.ow-fld-in')?.value).toBe('');
+    // Calculated by Extended Code: Configuration Studio does not list it, nor does the mask.
+    expect(row(root, DEF.score)).toBeNull();
+    expect(row(root, DEF.locked).querySelector('.ow-mr-lock')?.getAttribute('title')).toBe('Read-only for this type');
+    // A historical boolean is editable: a live switch, no lock.
+    expect(row(root, DEF.enabled).querySelector('.ow-mr-lock')).toBeNull();
     expect(row(root, DEF.enabled).querySelector('button.ui-sw')?.getAttribute('aria-checked')).toBe('true');
-    expect(row(root, DEF.note).querySelector('.ow-preason')).toBeNull();
-    // Relations: read-only note once in the header.
-    expect(root.querySelector('[data-sec="relations"] .ow-ps-note')?.textContent).toContain('Structure changes');
+    expect(row(root, DEF.note).querySelector('.ow-mr-lock')).toBeNull();
+    // Relations follow the mask; the custom references are mask rows, not relations.
+    expect(root.querySelector('.ow-mask')).not.toBeNull();
+    expect(root.textContent).toContain('Relations');
   });
 });
 
 describe('editors in the row', () => {
-  it('text: Enter commits to the draft with the unsaved marker; Esc cancels', async () => {
+  it('text: already a field; Enter stages with the unsaved marker; Esc puts the value back; focus alone stages nothing', async () => {
     const { root, controller } = mount(object(), await testSchema());
     await controller.open(RID);
     await flush();
-    row(root, DEF.note).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    let input = row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-ped-in')!;
+    const field = () => row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-fld-in')!;
+    expect(row(root, DEF.note).querySelector('.ow-pbox')).toBeNull();
+    let input = field();
     expect(input.value).toBe('Old note');
-    input.value = 'Dropped';
-    key(input, 'Escape');
-    expect(row(root, DEF.note).querySelector('input')).toBeNull();
+    // Tabbing through: focus and leave without a change stages nothing.
+    input.dispatchEvent(new FocusEvent('focus'));
+    input.dispatchEvent(new FocusEvent('blur'));
+    await flush();
     expect(controller.dirtyCount).toBe(0);
-    row(root, DEF.note).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    input = row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-ped-in')!;
+    input.value = 'Dropped';
+    input.dispatchEvent(new Event('input'));
+    key(input, 'Escape');
+    expect(field().value).toBe('Old note');
+    expect(controller.dirtyCount).toBe(0);
+    input = field();
     input.value = 'New note';
+    input.dispatchEvent(new Event('input'));
     key(input, 'Enter');
     expect(controller.dirtyCount).toBe(1);
     expect(row(root, DEF.note).classList.contains('chg')).toBe(true);
-    expect(row(root, DEF.note).querySelector('.ow-pbox .pt')?.textContent).toBe('New note');
-    // The section says it holds an unsaved edit and cannot be folded.
-    const sec = root.querySelector<HTMLElement>('[data-sec="c:Identity"]')!;
+    expect(field().value).toBe('New note');
+    // The group says it holds an unsaved edit; its tab in the strip carries the mark.
+    const sec = root.querySelector<HTMLElement>('[data-group="m:Identity"].ow-mg')!;
     expect(sec.querySelector('.ow-ps-dirty')?.textContent).toBe('1 unsaved');
-    sec.querySelector<HTMLElement>('.ow-ps-h')!.click();
-    expect(root.querySelector<HTMLElement>('[data-sec="c:Identity"]')!.dataset.open).toBe('true');
-    // Revert.
-    row(root, DEF.note).querySelector<HTMLButtonElement>('.ow-pr-a button')!.click();
+    expect(root.querySelector('.ow-mask-tab[data-group="m:Identity"] .ow-mr-dot')).not.toBeNull();
+    // Revert, beside the value.
+    row(root, DEF.note).querySelector<HTMLButtonElement>('.ow-mr-v .ow-mr-revert')!.click();
     expect(controller.dirtyCount).toBe(0);
+    expect(field().value).toBe('Old note');
+  });
+
+  it('text: leaving stages a change (after the focus moved on), never a save', async () => {
+    const { root, controller, run } = mount(object(), await testSchema());
+    await controller.open(RID);
+    await flush();
+    const input = row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-fld-in')!;
+    input.dispatchEvent(new FocusEvent('focus'));
+    input.value = 'Typed';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new FocusEvent('blur'));
+    expect(controller.dirtyCount).toBe(0);
+    await flush();
+    expect(controller.dirtyCount).toBe(1);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('text: what is typed survives a redraw of the window', async () => {
+    const { root, controller } = mount(object(), await testSchema());
+    await controller.open(RID);
+    await flush();
+    const input = row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-fld-in')!;
+    input.dispatchEvent(new FocusEvent('focus'));
+    input.value = 'Half typ';
+    input.dispatchEvent(new Event('input'));
+    // Something else stages: the window draws again.
+    controller.editCustom(RID, DEF.weight, '3');
+    expect(row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-fld-in')!.value).toBe('Half typ');
+    expect(controller.dirtyCount).toBe(1);
   });
 
   it('number: a non-number shows an error in words and stages nothing', async () => {
     const { root, controller } = mount(object(), await testSchema());
     await controller.open(RID);
     await flush();
-    row(root, DEF.weight).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    let input = row(root, DEF.weight).querySelector<HTMLInputElement>('input')!;
+    let input = row(root, DEF.weight).querySelector<HTMLInputElement>('input.ow-fld-in')!;
     input.value = 'abc';
     input.dispatchEvent(new Event('input'));
     key(input, 'Enter');
-    expect(row(root, DEF.weight).querySelector('.ow-perr:not([hidden])')?.textContent).toBe('Not a number');
+    expect(row(root, DEF.weight).querySelector('.ow-perr')?.textContent).toBe('Not a number');
     expect(controller.dirtyCount).toBe(0);
-    input = row(root, DEF.weight).querySelector<HTMLInputElement>('input')!;
+    input = row(root, DEF.weight).querySelector<HTMLInputElement>('input.ow-fld-in')!;
     expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.value).toBe('abc');
     input.value = '1,234';
+    input.dispatchEvent(new Event('input'));
     key(input, 'Enter');
-    expect(row(root, DEF.weight).querySelector('.ow-perr:not([hidden])')?.textContent).toBe('Use a point as the decimal separator, without grouping');
+    expect(row(root, DEF.weight).querySelector('.ow-perr')?.textContent).toBe('Use a point as the decimal separator, without grouping');
     expect(controller.dirtyCount).toBe(0);
-    input = row(root, DEF.weight).querySelector<HTMLInputElement>('input')!;
+    input = row(root, DEF.weight).querySelector<HTMLInputElement>('input.ow-fld-in')!;
     input.value = '2.50';
+    input.dispatchEvent(new Event('input'));
     key(input, 'Enter');
     expect(controller.dirtyCount).toBe(1);
-    expect(row(root, DEF.weight).querySelector('.ow-pbox .pt')?.textContent).toBe('2.5');
+    expect(row(root, DEF.weight).querySelector<HTMLInputElement>('input.ow-fld-in')!.value).toBe('2.5');
+    expect(row(root, DEF.weight).querySelector('.ow-perr')).toBeNull();
   });
 
   it('boolean: the switch is live (a non-historical one)', async () => {
@@ -192,46 +236,47 @@ describe('editors in the row', () => {
     expect(row(root, DEF.kind).querySelector('.ow-pbox .pt')?.textContent).toBe('Third');
   });
 
-  it('list item, up to four items: a segmented control; arrows move, Enter stages, Esc restores', async () => {
+  it('list item, a few items: the dropdown (no segments); arrows move, Enter stages, Esc restores', async () => {
     const s = await testSchema(x => { x.listItems[DEF.kind] = ITEMS.slice(0, 3); });
     const { root, controller } = mount(object(), s);
     await controller.open(RID);
     await flush();
     row(root, DEF.kind).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    const group = row(root, DEF.kind).querySelector<HTMLElement>('[role="radiogroup"]')!;
-    const radios = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-    expect(radios.map(r => r.textContent)).toEqual(['First', 'Second', 'Third']);
-    radios[0].focus();
-    key(group, 'ArrowRight');
-    expect(radios[1].getAttribute('aria-checked')).toBe('true');
-    key(group, 'Escape');
+    expect(row(root, DEF.kind).querySelector('[role="radiogroup"]')).toBeNull();
+    const opts = () => [...row(root, DEF.kind)!.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(opts().map(o => o.textContent)).toEqual(['First', 'Second', 'Third']);
+    // A short list: its search field is out of sight.
+    expect(row(root, DEF.kind).querySelector('.ow-pop-h')?.classList.contains('ow-sr')).toBe(true);
+    let q = row(root, DEF.kind).querySelector<HTMLInputElement>('.ow-menu-q')!;
+    key(q, 'Escape');
     expect(controller.dirtyCount).toBe(0);
     row(root, DEF.kind).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    const g2 = row(root, DEF.kind).querySelector<HTMLElement>('[role="radiogroup"]')!;
-    g2.querySelector<HTMLButtonElement>('[role="radio"]')!.focus();
-    key(g2, 'ArrowRight');
-    key(g2, 'Enter');
+    q = row(root, DEF.kind).querySelector<HTMLInputElement>('.ow-menu-q')!;
+    key(q, 'ArrowDown');
+    key(q, 'Enter');
     expect(controller.dirtyCount).toBe(1);
     expect(row(root, DEF.kind).querySelector('.ow-pbox .pt')?.textContent).toBe('Second');
   });
 
-  it('multi-line text: an editor anchored to the row; Ctrl+Enter applies, Esc cancels', async () => {
+  it('multi-line text: a field that grows with its lines; Ctrl+Enter applies, Esc puts the value back', async () => {
     const { root, controller } = mount(object(), await testSchema());
     await controller.open(RID);
     await flush();
-    row(root, DEF.summary).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    let ta = row(root, DEF.summary).querySelector<HTMLTextAreaElement>('.ow-pop textarea')!;
+    let ta = row(root, DEF.summary).querySelector<HTMLTextAreaElement>('textarea.ow-fld-in')!;
     ta.value = 'x';
+    ta.dispatchEvent(new Event('input'));
     key(ta, 'Escape');
-    expect(row(root, DEF.summary).querySelector('.ow-pop')).toBeNull();
     expect(controller.dirtyCount).toBe(0);
-    row(root, DEF.summary).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    ta = row(root, DEF.summary).querySelector<HTMLTextAreaElement>('.ow-pop textarea')!;
+    ta = row(root, DEF.summary).querySelector<HTMLTextAreaElement>('textarea.ow-fld-in')!;
     ta.value = 'line one\nline two';
     ta.dispatchEvent(new Event('input'));
+    // A plain Enter is a new line.
+    key(ta, 'Enter');
+    expect(controller.dirtyCount).toBe(0);
     key(ta, 'Enter', { ctrlKey: true });
     expect(controller.dirtyCount).toBe(1);
-    expect(row(root, DEF.summary).querySelector('.ow-pbox')?.textContent).toContain('+1 line');
+    expect(row(root, DEF.summary).querySelector<HTMLTextAreaElement>('textarea.ow-fld-in')!.value).toBe('line one\nline two');
+    expect(row(root, DEF.summary).classList.contains('full')).toBe(true);
   });
 });
 
@@ -249,7 +294,8 @@ describe('save', () => {
     q.dispatchEvent(new Event('input'));
     key(q, 'Enter');
     await controller.save();
-    expect(review()).toContain('Kind (kind)');
+    expect(review()).toContain('Kind');
+    expect(review()).toContain('kind');
     expect(review()).toContain('First');
     expect(review()).toContain('Third');
     expect(review()).not.toContain(ITEMS[2].rid);
@@ -360,8 +406,8 @@ describe('filter and unsaved rows', () => {
     const weight = row(root, DEF.weight);
     expect(weight.hidden).toBe(false);
     expect(weight.classList.contains('ow-nomatch')).toBe(true);
-    expect(root.querySelector<HTMLElement>('[data-sec="c:Scoring"]')!.hidden).toBe(false);
-    expect(row(root, DEF.score).hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>('[data-group="m:Scoring"].ow-mg')!.hidden).toBe(false);
+    expect(row(root, DEF.summary).hidden).toBe(true);
     q.value = '';
     q.dispatchEvent(new Event('input'));
     expect(weight.classList.contains('ow-nomatch')).toBe(false);

@@ -212,6 +212,71 @@ export function treeRow(n: BrowseNode, st: TreeRowState): HTMLElement {
   return row;
 }
 
+/** A member of an input view / input set, right under its row: its full
+ *  name (it wraps, never cut), the code mark when it has code, and on a
+ *  second line the first line of its main code (in mono), or "No code".
+ *  The ID is in the row's title. A click on the row opens its code (else
+ *  the object window); the actions: open the code, the object window, copy.
+ *  Its key is `m:<rid>`, so Enter on it opens its code. */
+export interface MemberRowFacts {
+  rid: string;
+  type: string;
+  name: string;
+  businessId: string;
+  /** First line of the main code, or '' when it has none. */
+  peek: string;
+  /** The main code property (OPEN_EDITOR's `property`). */
+  prop?: string;
+  depth: number;
+}
+
+/** What an unnamed member is called: its ID, else its first code line
+ *  (a label's text comes from its code). */
+export function memberName(m: Pick<MemberRowFacts, 'name' | 'businessId' | 'peek'>): { text: string; fromCode: boolean } {
+  if (m.name || m.businessId) return { text: m.name || m.businessId, fromCode: false };
+  if (m.peek) return { text: m.peek, fromCode: true };
+  return { text: '(unnamed)', fromCode: false };
+}
+
+export function memberRow(m: MemberRowFacts, selected: boolean): HTMLElement {
+  const btn = (act: string, ic: string, title: string) =>
+    attrs(el('button', 'ui-ibtn', icon(ic)), { type: 'button', tabindex: '-1', 'data-act': act, 'data-rid': m.rid, title, 'aria-label': title });
+  const nm = memberName(m);
+  // An unnamed member named by its first code line shows that line once.
+  const second = nm.fromCode ? null : m.peek ? el('span', 'bw-peek', m.peek) : el('span', 'bw-peek none', 'No code');
+  const row = attrs(el('div', `bw-row bw-mem${second ? '' : ' one'}${selected ? ' kb' : ''}`,
+    el('span', 'bw-chev'), kindIcon(m.type),
+    el('span', 'bw-body',
+      el('span', 'bw-mline',
+        el('span', `bw-nm${nm.fromCode ? ' code' : ''}${!m.name && !nm.fromCode && !m.businessId ? ' unnamed' : ''}`, nm.text),
+        m.prop ? attrs(el('span', 'bw-cmark', icon('k-code', 'ic-sm')), { title: `Has code: ${propWords(m.prop)}` }) : null),
+      second),
+    el('span', 'bw-acts',
+      m.prop ? btn('mcode', 'k-code', `Open ${propWords(m.prop)} in the Extended Code editor`) : null,
+      btn('open', 'i-popout', 'Open in object window'),
+      btn('copy', 'i-copy', m.businessId ? 'Copy ID. Shift-click copies the RID' : 'Copy RID')),
+  ), {
+    id: `bw-m-${m.rid}`, role: 'treeitem', 'data-key': `m:${m.rid}`, 'data-rid': m.rid, 'data-act': m.prop ? 'mcode' : 'row',
+    'aria-level': String(m.depth + 1), 'aria-selected': String(selected),
+    title: [m.name || nm.text, m.businessId, typeText(m.type), m.prop ? `Click opens ${propWords(m.prop)}` : 'No code'].filter(Boolean).join(' \u00b7 '),
+  });
+  row.style.setProperty('--d', String(m.depth));
+  return row;
+}
+
+/** "expression" → "Expression", "defaultExpression" → "Default expression". */
+export function propWords(prop: string): string {
+  const w = prop.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  return w.charAt(0).toUpperCase() + w.slice(1);
+}
+
+/** The line under an input view's row while its members are read, or why not. */
+export function memberNote(text: string, depth: number, busy: boolean): HTMLElement {
+  const n = attrs(el('div', 'bw-status bw-memnote', busy ? el('span', 'bw-spin') : null, text), busy ? { role: 'status' } : {});
+  n.style.setProperty('--d', String(depth));
+  return n;
+}
+
 /** A Pinned or Recent row: one line, no indent. */
 export function listRow(e: Entry, key: string, selected: boolean): HTMLElement {
   return attrs(el('div', `bw-row${selected ? ' kb' : ''}`,

@@ -49,8 +49,9 @@ describe('action activity logging', () => {
     const operation = type === 'EC_EXECUTE' ? ctx.client.executeEc : ctx.client.saveProperty;
     operation.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const respond = vi.fn();
-    const pending = (await handler(type))({ type, code: '1', rid: 'rid-1', objectRid: 'rid-1',
-      property: 'name', value: 'Example', environment: 'old@https://old.test/' } as any, respond, { isOneShot: true });
+    const pending = (await handler(type))({ type, code: '1', rid: '9007199254740993', objectRid: 'rid-1',
+      // The binary update: a code body the read gives as text (the CSS tab).
+      property: 'css', value: 'Example', environment: 'old@https://old.test/' } as any, respond, { isOneShot: true });
     ctx.settings.activeProfileId = 'new';
     ctx.client = { serverUrl: 'https://new.test/' };
     finish({ ok: true });
@@ -119,15 +120,15 @@ describe('action activity logging', () => {
 
     await (await handler('SAVE_PROPERTY'))({
       type: 'SAVE_PROPERTY',
-      rid: 'rid-1',
+      rid: '9007199254740993',
       objectType: 'ModelPage',
-      property: 'name',
+      property: 'css',
       value: 'Changed name',
     } as any, vi.fn(), { isOneShot: true });
 
     expect(ctx.logActivity).toHaveBeenCalledWith(
       'error',
-      expect.stringContaining('Save failed for name on Risk register'),
+      expect.stringContaining('Save failed for css on Risk register'),
       'Validation rejected the value',
       expect.objectContaining({ category: 'change', action: 'save-property' }),
     );

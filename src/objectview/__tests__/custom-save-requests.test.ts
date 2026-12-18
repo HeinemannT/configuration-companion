@@ -382,7 +382,8 @@ describe('references: allowed objects, staging, posts', () => {
     h.controller.loadAllowed(RID, DEF.owner);
     await flush();
     expect(h.controller.allowedFor(RID, DEF.owner)).toEqual({ phase: 'error', error: 'Expression failed' });
-    expect(h.controller.referenceRow(RID, DEF.owner)?.editability).toMatchObject({ ok: false, text: 'Expression failed' });
+    // In words for the row; the server's text stays in the state (the hover).
+    expect(h.controller.referenceRow(RID, DEF.owner)?.editability).toMatchObject({ ok: false, text: 'The choices could not be read.' });
     h.client.readAllowedObjects.mockResolvedValueOnce({ items: ALLOWED[DEF.owner], tooMany: true });
     h.controller.loadAllowed(RID, DEF.owner, { refresh: true });
     await flush();
@@ -525,7 +526,7 @@ function mountView(obj: FullObject, schema: TypePropertySchema) {
   controller = new ObjectWindowController(new ObjectWindowView(root, handlers), src, { confirmSave: async () => true, unknownRereadDelayMs: 0 });
   return { root, controller, run };
 }
-const row = (root: HTMLElement, key: string) => root.querySelector<HTMLElement>(`.ow-pr2[data-key="${key}"]`)!;
+const row = (root: HTMLElement, key: string) => root.querySelector<HTMLElement>(`.ow-mr[data-key="${key}"]`)!;
 const key = (el: Element, k: string, init: KeyboardEventInit = {}) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init }));
 
 /** Every character the gate refuses in a text value. */
@@ -538,31 +539,31 @@ const CONTROL = 'Not saved: The text holds a control character that cannot be sa
 beforeEach(() => { document.body.textContent = ''; });
 
 describe('a refused text value reaches the row', () => {
-  it('single-line: each refused character keeps the editor open with the value and the reason; nothing is staged', async () => {
+  const field = (root: HTMLElement, k: string) => row(root, k).querySelector<HTMLInputElement & HTMLTextAreaElement>('.ow-fld-in')!;
+  it('single-line: each refused character keeps the field with the value and the reason; nothing is staged', async () => {
     const { root, controller, run } = mountView(object(), await fixtureSchema());
     await controller.open(RID);
     await flush();
     for (const ch of REFUSED) {
-      row(root, DEF.note).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-      const input = row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-ped-in')!;
+      const input = field(root, DEF.note);
       input.value = `a${ch}b`;
       input.dispatchEvent(new Event('input'));
       key(input, 'Enter');
-      const again = row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-ped-in');
-      expect(again, `U+${ch.charCodeAt(0).toString(16)}`).not.toBeNull();
-      expect(again!.value).toBe(`a${ch}b`);
-      expect(row(root, DEF.note).querySelector('.ow-ped .ow-perr')?.textContent).toBe(CONTROL);
+      const again = field(root, DEF.note);
+      expect(again.value, `U+${ch.charCodeAt(0).toString(16)}`).toBe(`a${ch}b`);
+      expect(row(root, DEF.note).querySelector('.ow-fld .ow-perr')?.textContent).toBe(CONTROL);
       expect(controller.dirtyCount).toBe(0);
-      key(again!, 'Escape');
+      key(again, 'Escape');
+      expect(field(root, DEF.note).value).toBe('');
     }
     // Leaving the field does not drop it either.
-    row(root, DEF.note).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    const input = row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-ped-in')!;
+    const input = field(root, DEF.note);
     input.value = 'a\u0007b';
     input.dispatchEvent(new Event('input'));
     input.dispatchEvent(new Event('blur'));
-    expect(row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-ped-in')?.value).toBe('a\u0007b');
-    expect(row(root, DEF.note).querySelector('.ow-ped .ow-perr')?.textContent).toBe(CONTROL);
+    await flush();
+    expect(field(root, DEF.note).value).toBe('a\u0007b');
+    expect(row(root, DEF.note).querySelector('.ow-fld .ow-perr')?.textContent).toBe(CONTROL);
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -571,13 +572,12 @@ describe('a refused text value reaches the row', () => {
     await controller.open(RID);
     await flush();
     expect(controller.editCustom(RID, DEF.note, 'a\nb')).toBe('A single-line text cannot hold line breaks');
-    row(root, DEF.note).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    const input = row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-ped-in')!;
+    const input = field(root, DEF.note);
     input.value = 'a\nb';
     input.dispatchEvent(new Event('input'));
     key(input, 'Enter');
     if (input.value.includes('\n')) {
-      expect(row(root, DEF.note).querySelector('.ow-ped .ow-perr')?.textContent).toBe('Not saved: A single-line text cannot hold line breaks');
+      expect(row(root, DEF.note).querySelector('.ow-fld .ow-perr')?.textContent).toBe('Not saved: A single-line text cannot hold line breaks');
       expect(controller.dirtyCount).toBe(0);
     } else {
       // A browser input drops the line break itself.
@@ -586,29 +586,26 @@ describe('a refused text value reaches the row', () => {
     expect(controller.editCustom(RID, DEF.note, 'a\tb')).toBeUndefined();
   });
 
-  it('multi-line: each refused character keeps the editor open with the reason; a line break is staged', async () => {
+  it('multi-line: each refused character keeps the field with the reason; a line break is staged', async () => {
     const { root, controller } = mountView(object(), await fixtureSchema());
     await controller.open(RID);
     await flush();
     for (const ch of REFUSED) {
-      row(root, DEF.summary).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-      const ta = row(root, DEF.summary).querySelector<HTMLTextAreaElement>('.ow-pop textarea')!;
+      const ta = field(root, DEF.summary);
       ta.value = `one${ch}\ntwo`;
       ta.dispatchEvent(new Event('input'));
       key(ta, 'Enter', { ctrlKey: true });
-      const again = row(root, DEF.summary).querySelector<HTMLTextAreaElement>('.ow-pop textarea');
-      expect(again, `U+${ch.charCodeAt(0).toString(16)}`).not.toBeNull();
-      expect(again!.value).toBe(`one${ch}\ntwo`);
-      expect(row(root, DEF.summary).querySelector('.ow-pop .ow-perr')?.textContent).toBe(CONTROL);
+      const again = field(root, DEF.summary);
+      expect(again.value, `U+${ch.charCodeAt(0).toString(16)}`).toBe(`one${ch}\ntwo`);
+      expect(row(root, DEF.summary).querySelector('.ow-fld .ow-perr')?.textContent).toBe(CONTROL);
       expect(controller.dirtyCount).toBe(0);
-      key(again!, 'Escape');
+      key(again, 'Escape');
     }
-    row(root, DEF.summary).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    const ta = row(root, DEF.summary).querySelector<HTMLTextAreaElement>('.ow-pop textarea')!;
+    const ta = field(root, DEF.summary);
     ta.value = 'one\ntwo';
     ta.dispatchEvent(new Event('input'));
     key(ta, 'Enter', { ctrlKey: true });
-    expect(row(root, DEF.summary).querySelector('.ow-pop')).toBeNull();
+    expect(row(root, DEF.summary).querySelector('.ow-perr')).toBeNull();
     expect(controller.dirtyCount).toBe(1);
   });
 });
@@ -622,9 +619,9 @@ describe('the row: "Not set"', () => {
     await controller.open(RID);
     await flush();
     row(root, DEF.kind).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    const radios = [...row(root, DEF.kind).querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    const radios = [...row(root, DEF.kind).querySelectorAll<HTMLElement>('[role="option"]')];
     expect(radios.map(r => r.textContent)).toEqual(['Not set', 'First', 'Second', 'Third']);
-    radios[0].click();
+    radios[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     expect(controller.dirtyCount).toBe(1);
     expect(row(root, DEF.kind).querySelector('.ow-pbox .pt')?.textContent).toBe('Not set');
 
@@ -634,15 +631,16 @@ describe('the row: "Not set"', () => {
     await m.controller.open(RID);
     await flush();
     row(m.root, DEF.kind).querySelector<HTMLButtonElement>('.ow-pbox')!.click();
-    expect([...row(m.root, DEF.kind).querySelectorAll('[role="radio"]')].map(r => r.textContent)).toEqual(['First', 'Second', 'Third']);
+    expect([...row(m.root, DEF.kind).querySelectorAll('[role="option"]')].map(r => r.textContent)).toEqual(['First', 'Second', 'Third']);
   });
 
   it('an empty text reads "Not set" in the row', async () => {
     const { root, controller } = mountView(object(), await fixtureSchema());
     await controller.open(RID);
     await flush();
-    expect(row(root, DEF.note).querySelector('.ow-pbox .pt')?.textContent).toBe('Not set');
-    expect(row(root, DEF.note).querySelector('.ow-pbox')?.classList.contains('unset')).toBe(true);
+    // An empty field with a quiet hint of what to do.
+    expect(row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-fld-in')?.value).toBe('');
+    expect(row(root, DEF.note).querySelector<HTMLInputElement>('input.ow-fld-in')?.placeholder).toBe('Type a value');
     expect(root.textContent).not.toContain('Empty');
   });
 });

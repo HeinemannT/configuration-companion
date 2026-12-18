@@ -27,6 +27,32 @@ export function listPart<T>(items: readonly T[], limit: number, open: boolean, k
   return { shown, hidden: items.length - shown.length, toggle: `Show all ${num(items.length)}` };
 }
 
+/**
+ * The inspector's fold: the first `limit` items and "12 more"; opened, all
+ * and "Show fewer". One item past the limit is shown rather than folded.
+ * Items `keep` says are always shown (the picked one), in their place.
+ */
+export function foldPart<T>(items: readonly T[], limit: number, open: boolean, keep?: (item: T) => boolean): { shown: T[]; toggle: string | null } {
+  if (items.length <= limit + 1) return { shown: [...items], toggle: null };
+  if (open) return { shown: [...items], toggle: 'Show fewer' };
+  const shown = items.filter((item, i) => i < limit || (keep?.(item) ?? false));
+  return { shown, toggle: `${num(items.length - shown.length)} more` };
+}
+
+/** The server as people name it: the last part of its address ("https://bmp.example/Steadfast-DEV/" → "Steadfast-DEV"), else its host. */
+export function serverName(address: string): string {
+  try {
+    const u = new URL(address);
+    const last = u.pathname.split('/').filter(Boolean).pop();
+    return last ? decodeURIComponent(last) : u.host;
+  } catch { return address.replace(/^https?:\/\//, '').replace(/\/+$/, '').split('/').pop() || address; }
+}
+
+/** "Opened in the Steadfast-DEV tab at line 7": where a line of "Used in" went (another tab). */
+export function openedNotice(server: string, line?: number): string {
+  return `Opened in the ${server} tab${line ? ` at line ${num(line)}` : ''}`;
+}
+
 /** "A, B, C and 9 more": at most `max` names. */
 export function nameList(names: readonly string[], max = 4): string {
   if (names.length === 0) return '';

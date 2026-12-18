@@ -45,11 +45,16 @@ export function installDirtyGuards(opts: {
   /** How many unsaved changes, for the title ("Discard 3 unsaved changes?"). */
   count?: () => number;
   bodyText: string;
+  /** The prompt when the host wants to show other content in this window (an
+   *  editor window reused for another script); default: the close prompt. */
+  replace?: () => { title: string; body: string; confirmLabel: string };
   onClose?: () => void | Promise<void>;
 }): void {
-  installCloseHandshake(async () => {
+  installCloseHandshake(async (purpose) => {
     if (!opts.isDirty()) return true
     try {
+      const replace = purpose === 'replace' ? opts.replace?.() : undefined
+      if (replace) return await confirmModal({ title: replace.title, body: replace.body, confirmLabel: replace.confirmLabel, cancelLabel: KEEP_EDITING_LABEL, confirmVariant: 'danger' })
       return await confirmModal({ title: discardTitle(opts.count?.()), body: opts.bodyText, confirmLabel: DISCARD_LABEL, cancelLabel: KEEP_EDITING_LABEL, confirmVariant: 'danger' })
     } catch {
       // The prompt itself failed: a window with unsaved changes stays open rather than losing them.

@@ -193,17 +193,22 @@ describe('SAVE_PROPERTY route choice', () => {
   it('uses the read kind when the caller passes it', async () => {
     const c = client();
     const h = await harness(c);
-    await h.saveProperty(save('customScript', { valueKind: 'code' }) as any, vi.fn(), { isOneShot: true });
-    expect(c.saveCodeViaEc).toHaveBeenCalledWith('2081208944661642130', 'customScript', '// v');
-    await h.saveProperty(save('description', { valueKind: 'text' }) as any, vi.fn(), { isOneShot: true });
-    expect(c.saveProperty).toHaveBeenCalledWith('2081208944661642130', 'ButtonInput', 'description', '// v');
+    // A code property the read reports as plain text (the CSS tab) keeps the binary update.
+    await h.saveProperty(save('css', { valueKind: 'text' }) as any, vi.fn(), { isOneShot: true });
+    expect(c.saveProperty).toHaveBeenCalledWith('2081208944661642130', 'ButtonInput', 'css', '// v');
+    await h.saveProperty(save('html', { valueKind: 'code' }) as any, vi.fn(), { isOneShot: true });
+    expect(c.saveCodeViaEc).toHaveBeenCalledWith('2081208944661642130', 'html', '// v');
   });
 
-  it('keeps plain properties and gates on the binary update', async () => {
+  it('refuses plain properties and the gate switches (not code: their own routes)', async () => {
     const c = client();
     const h = await harness(c);
-    await h.saveProperty(save('useShowExpression') as any, vi.fn(), { isOneShot: true });
-    expect(c.saveProperty).toHaveBeenCalledWith('2081208944661642130', 'ButtonInput', 'useShowExpression', '// v');
+    for (const property of ['useShowExpression', 'description']) {
+      const respond = vi.fn();
+      await h.saveProperty(save(property) as any, respond, { isOneShot: true });
+      expect(respond.mock.calls[0][0], property).toMatchObject({ type: 'SAVE_RESULT', ok: false, notSent: true });
+    }
+    expect(c.saveProperty).not.toHaveBeenCalled();
     expect(c.saveCodeViaEc).not.toHaveBeenCalled();
   });
 

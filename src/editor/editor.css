@@ -58,10 +58,22 @@ body {
 /* EC execution context (`this`) uses the shared object chip, separated from
    the edited widget identity by a quiet divider. */
 .editor-id-context {
-  flex-shrink: 1;
+  flex-shrink: 10;
+  /* It gives way before the object's name (its label is cut, then the
+     chip itself); it clips at its own box, so it never runs past it into
+     a divider. */
+  min-width: 0;
+  overflow: hidden;
   margin-left: var(--space-1);
   padding-left: var(--space-3);
   border-left: 1px solid var(--border-subtle);
+}
+
+/* A narrow window keeps the object's name: the context chip shows only its
+   type badge there (its name and "context" are on hover). */
+@media (max-width: 560px) {
+  .editor-id-context .object-chip-label,
+  .editor-id-context .object-chip-annotation { display: none; }
 }
 
 .editor-header-id {
@@ -104,6 +116,9 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
+  /* Gives way last: the ID, the back link's name and the context chip are
+     cut before it (their flex-shrink is higher). */
+  flex-shrink: 1;
 }
 /* Clickable identity name — navigates BMP to the object. Looks like a
  * regular name until hovered, when it gets the accent treatment so the
@@ -119,12 +134,101 @@ body {
 }
 .editor-id-name--link:hover { color: var(--text-brand); text-decoration: underline; }
 
+/* Back link of a window opened from a reference in another editor window,
+ * right after the name: "← Board report, line 12". Its name part is cut
+ * after the ID; the arrow and the line never are, so it never shrinks to
+ * nothing. Quiet until hovered, like the name link. */
+.editor-from {
+  display: inline-flex;
+  min-width: min-content;
+  flex-shrink: 100;
+  margin-left: var(--space-1);
+  padding: 0 0 0 var(--space-3);
+  border: 0;
+  border-left: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-helper);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.editor-from:hover, .editor-from:focus-visible { color: var(--text-brand); text-decoration: underline; }
+.editor-from-name {
+  flex-shrink: 100;
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.editor-from-line { flex-shrink: 0; }
+/* The open code property and the way to the others: "Expression ▾"
+ * (prop-switch.ts). Quiet like the ID until hovered; never shrinks. */
+.editor-prop-switch { position: relative; flex-shrink: 0; display: inline-flex; }
+.editor-prop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 22px;
+  padding: 0 var(--space-1) 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.editor-prop-btn:hover:not(:disabled), .editor-prop-btn[aria-expanded="true"] { color: var(--text-primary); background: var(--layer-hover); }
+.editor-prop-btn:disabled { cursor: default; padding-right: var(--space-2); }
+.editor-prop-btn.has-unsaved .editor-prop-btn-label::after { content: ' •'; color: var(--text-warn); }
+.editor-prop-caret { color: var(--text-helper); font-size: 10px; }
+/* Fixed, placed under the button by prop-switch.ts: the header clips. */
+.editor-prop-menu {
+  position: fixed;
+  z-index: 20;
+  min-width: 220px;
+  padding: var(--space-1) 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-2);
+  background: var(--bg);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+.editor-prop-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.editor-prop-item:hover { background: var(--layer-hover); }
+.editor-prop-item.active { font-weight: var(--weight-semi); }
+.editor-prop-item.empty .editor-prop-item-name { color: var(--text-secondary); }
+.editor-prop-mark { flex: none; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--border-strong, var(--text-helper)); }
+.editor-prop-mark.on { background: var(--fam-code); border-color: var(--fam-code); }
+.editor-prop-mark.unread { border-style: dashed; }
+.editor-prop-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-prop-item-note { color: var(--text-warn); font-size: var(--ui-fs-xs); }
+
 /* Muted monospace ID beside the name (the ui-id look). */
 .editor-id-bid {
   color: var(--text-helper);
   font-family: var(--font-mono);
   font-size: var(--ui-fs-xs);
-  flex-shrink: 0;
+  /* Cut first: the name keeps its room. */
+  flex-shrink: 1000;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ── Segmented control (template/instance) ───── */
@@ -317,17 +421,21 @@ body {
 .editor-status--message .editor-status-cursor { display: none; }
 .editor-status--message .editor-status-message { display: inline; }
 
-/* The editor runs in its own iframe, so viewport width is the action row's
- * available width. Metadata yields space in two deliberate stages: readable
- * shorthand first, then hidden. Primary actions never inherit that collapse. */
+/* Both editor windows show the same row at any width: the Preview key
+ * (Ctrl+Enter) and "Ln, Col" stay. When the row is too narrow, the tools
+ * (status, format, wrap, reference, help) wrap onto a second row, aligned
+ * right; nothing is hidden. */
+.editor-actions { flex-wrap: wrap; row-gap: var(--space-1); }
+.editor-actions-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  min-height: 28px;
+}
+.editor-actions .editor-run-preview kbd { display: inline-flex; }
 @media (max-width: 760px) {
   .editor-actions { padding-inline: var(--space-2); }
-  .editor-status-full { display: none; }
-  .editor-status-compact { display: inline; }
-}
-
-@media (max-width: 680px) {
-  .editor-status:not(.editor-status--message) { display: none; }
 }
 
 /* ── Drag handle ─────────────────────────────── */
@@ -1508,7 +1616,7 @@ body {
  * The link underline and the CodeMirror tooltip hooks live in ui.css (shared
  * with the object window). The card and the inline peek below repeat the
  * object window's look, since this page does not load window.css. */
-.cm-ref-card-host .ow-card { width: 420px; max-width: 80vw; background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--radius-2); box-shadow: var(--shadow-2); font: 400 var(--ui-fs-sm)/20px var(--font-ui); color: var(--text-primary); }
+.cm-ref-card-host .ow-card, #cm-ref-card { width: 420px; max-width: 80vw; background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--radius-2); box-shadow: var(--shadow-2); font: 400 var(--ui-fs-sm)/20px var(--font-ui); color: var(--text-primary); }
 .ow-card-plain { display: flex; gap: var(--space-2); padding: var(--space-1) var(--space-3); color: var(--text-secondary); }
 .ow-card-plain code { font: 400 var(--ui-fs-xs) var(--font-mono); }
 .ow-card-h { display: flex; align-items: center; gap: var(--space-2); height: 32px; padding: 0 var(--space-3); min-width: 0; }
@@ -1517,7 +1625,8 @@ body {
 .ow-card-h .ty { color: var(--text-helper); margin-left: auto; white-space: nowrap; }
 /* Compact card: name line with the open button, one muted line of type,
  * class and model; the code only when there is code. */
-.cm-ref-card-host .ow-card.compact { width: max-content; min-width: 220px; max-width: min(420px, 80vw); padding-bottom: 6px; }
+#cm-ref-card[hidden] { display: none; }
+.cm-ref-card-host .ow-card.compact, #cm-ref-card.compact { width: max-content; min-width: 220px; max-width: min(420px, 80vw); padding-bottom: 6px; }
 .ow-card-h { padding-right: var(--space-1); }
 .ow-card-h .grow { flex: 1 0 var(--space-2); }
 .ow-card-h .ow-card-open { flex: none; }
@@ -1525,7 +1634,8 @@ body {
 .ow-card-m { margin-top: -6px; padding: 0 var(--space-3) 4px; color: var(--text-helper); font-size: var(--ui-fs-xs); line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ow-card .ui-id, .ow-peek .ui-id { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ow-dot { width: 8px; height: 8px; border-radius: var(--radius-1); flex: none; display: inline-block; }
-.ow-tt { width: 16px; height: 16px; border-radius: var(--radius-1); flex: none; display: inline-block; }
+.ow-tt { width: 16px; height: 16px; border-radius: var(--radius-1); flex: none; display: inline-grid; place-items: center; color: #fff; }
+.ow-tt .ic { width: 11px; height: 11px; }
 .ow-card-f { display: flex; align-items: center; gap: var(--space-3); height: 32px; padding: 0 var(--space-3); color: var(--text-helper); font-size: var(--ui-fs-xs); }
 .ow-card-f .grow { flex: 1; }
 .ow-card kbd { font: 400 10px var(--font-mono); padding: 0 4px; border: 1px solid var(--border-subtle); border-radius: var(--radius-1); color: var(--text-secondary); }
@@ -1535,13 +1645,41 @@ body {
 .ow-code .ow-ln { display: flex; }
 .ow-code .ow-ln .n { flex: none; width: 28px; padding-right: var(--space-2); text-align: right; color: var(--text-helper); user-select: none; }
 .ow-code .ow-ln .c { padding: 0 var(--space-3); white-space: pre; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
-.cm-ref-peek { margin: 2px var(--space-2) 4px 32px; border: 1px solid var(--border-subtle); border-left: 2px solid var(--brand); background: var(--bg); border-radius: 0 var(--radius-2) var(--radius-2) 0; font: 400 var(--ui-fs-sm)/20px var(--font-ui); color: var(--text-primary); white-space: normal; }
+/* contain: a peek takes the editor's width and never widens it: with lines wrapped, a
+ * peek wider than the editor (a long code line, a full header) made
+ * CodeMirror lock the content at that width and scroll sideways. */
+/* The preview's left edge is the code column: CodeMirror's line padding
+   (.cm-line: 6px), so the box starts where the text of the line above starts. */
+.cm-ref-peek { margin: 2px var(--space-2) 4px 6px; border: 1px solid var(--border-subtle); border-left: 2px solid var(--brand); background: var(--bg); border-radius: 0 var(--radius-2) var(--radius-2) 0; font: 400 var(--ui-fs-sm)/20px var(--font-ui); color: var(--text-primary); white-space: normal; contain: inline-size; }
 .cm-ref-peek .ow-peek-h { display: flex; align-items: center; gap: var(--space-2); min-height: 28px; padding: 0 var(--space-1) 0 var(--space-2); min-width: 0; }
 .cm-ref-peek .ow-peek-h .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 4em; }
-.cm-ref-peek .ow-peek-h .ty { color: var(--text-helper); white-space: nowrap; }
+.cm-ref-peek .ow-peek-h .ty { color: var(--text-helper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .cm-ref-peek .ow-peek-h .cnt { margin-left: auto; font: 400 var(--ui-fs-xs) var(--font-mono); color: var(--text-helper); white-space: nowrap; }
-.cm-ref-peek .acts { display: flex; gap: 2px; }
+.cm-ref-peek .acts { display: flex; flex: none; gap: 2px; white-space: nowrap; }
+/* Lines wrap in a preview when they wrap in the editor (its wrap toggle);
+   a long word after deep indentation breaks inside itself, so the line
+   number never stands alone on an empty first row (code-view leadEnd). */
+.cm-lineWrapping .cm-ref-peek .ow-code .ow-ln .c { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; text-overflow: clip; }
+.cm-lineWrapping .cm-ref-peek .ow-code .ow-ln .c .lead { word-break: break-all; }
 .cm-ref-peek .ow-more { padding: 0 0 4px 40px; color: var(--text-helper); font-size: var(--ui-fs-xs); }
+/* References inside a peek (live: a click shows their code below, nested
+ * up to four levels) and the nested peeks themselves, as in the object
+ * window. */
+.cm-ref-peek .ow-xref { border-radius: 2px; cursor: pointer; text-underline-offset: 3px; text-decoration: underline dotted color-mix(in srgb, var(--ec-idspace) 55%, transparent); text-decoration-thickness: 1px; }
+.cm-ref-peek .ow-xref:hover, .cm-ref-peek .ow-xref:focus-visible { text-decoration: underline solid; text-decoration-thickness: 1px; background: var(--brand-bg); outline: 0; }
+.cm-ref-peek .ow-xref:focus-visible { box-shadow: 0 0 0 1px var(--brand); }
+.cm-ref-peek .ow-xref.open { background: var(--brand-bg); }
+.cm-ref-peek .ow-xref.pend { cursor: default; }
+.cm-ref-peek .ow-xref.nf, .cm-ref-peek .ow-xref.nf * { color: var(--text-secondary); text-decoration: underline dashed var(--support-error); text-decoration-thickness: 1px; cursor: default; }
+.cm-ref-peek .ow-xref.nf:hover { background: none; }
+.cm-ref-peek .ow-peek { margin: 2px var(--space-2) 4px 28px; border: 1px solid var(--border-subtle); border-left: 2px solid var(--brand-line); border-radius: 0 var(--radius-2) var(--radius-2) 0; background: var(--ec-bg); white-space: normal; }
+.cm-ref-peek .ow-peek-h .acts .ui-ibtn { width: 22px; height: 22px; }
+.cm-ref-peek .ow-peek-h .ow-peek-fold { width: 20px; height: 20px; }
+.cm-ref-peek .ow-peek-h .ic { width: 14px; height: 14px; }
+.cm-ref-peek .ow-peek-h .ic.closed { transform: rotate(-90deg); }
+.cm-ref-peek .ow-peek .ow-more { padding-left: 36px; }
+.cm-ref-peek .ow-more-btn { color: var(--text-brand); }
+.cm-ref-peek .ow-more-btn:hover { text-decoration: underline; }
 .ow-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ── Table help (lens, inline values, row labels, Table tab) ──────────

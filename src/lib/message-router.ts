@@ -60,6 +60,7 @@ import './handlers/object-search';
 import './handlers/object-window';
 import './handlers/custom-properties';
 import './handlers/browse';
+import './handlers/input-members';
 import './handlers/code-refs';
 import './handlers/code-search';
 import './handlers/transport';

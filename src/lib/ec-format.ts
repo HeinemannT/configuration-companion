@@ -313,8 +313,25 @@ function consumeOther(ctx: Ctx): boolean {
  *  This shape — pure function over a string — lets Code Search compose
  *  the query-match background with the EC colour by intersecting
  *  ranges; see `codesearch.ts:renderLine`. */
-export function tokenizeEcLine(text: string): EcToken[] {
+export function tokenizeEcLine(text: string, inBlockComment = false): EcToken[] {
+  return tokenizeEcLineState(text, inBlockComment).tokens
+}
+
+/** The tokens of one line of a longer text, and whether the line ends inside
+ *  a block comment (`/* …` not yet closed), which is how the next line
+ *  starts. `inBlockComment`: the line starts inside one; it runs to the first
+ *  `*/` (quotes inside a comment are comment text). A `/*` inside a string
+ *  opens nothing. */
+export function tokenizeEcLineState(text: string, inBlockComment = false): { tokens: EcToken[]; inBlockComment: boolean } {
   const ctx: Ctx = { text, n: text.length, i: 0, out: [], classContext: false }
+  let open = false
+  if (inBlockComment) {
+    const end = text.indexOf('*/')
+    const stop = end < 0 ? text.length : end + 2
+    if (stop > 0) push(ctx, 'cmt', 0, stop)
+    ctx.i = stop
+    open = end < 0
+  }
 
   while (ctx.i < ctx.n) {
     // classContext lifecycle: only `consumeIdentifier` reads + clears
@@ -325,7 +342,12 @@ export function tokenizeEcLine(text: string): EcToken[] {
     // SET it true; nobody else needs to think about it.
     if (consumeWhitespace(ctx)) continue
     if (consumeLineComment(ctx)) continue
-    if (consumeBlockComment(ctx)) continue
+    if (consumeBlockComment(ctx)) {
+      const last = ctx.out[ctx.out.length - 1]
+      // Unclosed: it ran to the end of the line.
+      open = ctx.i >= ctx.n && !text.slice(last.start + 2, last.end).endsWith('*/')
+      continue
+    }
     if (consumeString(ctx)) continue
     if (consumeNumber(ctx)) continue
     if (consumeDotMember(ctx)) continue
@@ -335,5 +357,16 @@ export function tokenizeEcLine(text: string): EcToken[] {
     consumeOther(ctx)
   }
 
-  return ctx.out
+  return { tokens: ctx.out, inBlockComment: open }
+}
+
+/** For each line of a text: whether it starts inside a block comment. */
+export function ecCommentStarts(lines: readonly string[]): boolean[] {
+  const out: boolean[] = []
+  let open = false
+  for (const line of lines) {
+    out.push(open)
+    open = tokenizeEcLineState(line, open).inBlockComment
+  }
+  return out
 }

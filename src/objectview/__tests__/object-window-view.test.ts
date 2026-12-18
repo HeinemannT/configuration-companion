@@ -239,8 +239,8 @@ describe('object window view', () => {
     expect(detail).toContain('Created bycould not be read');
     expect(root.querySelector('.ow-ref .ui-unread')).not.toBeNull();
     expect(detail).not.toContain('3663406580886322153');
-    // The rid stays where rids are shown on purpose: the RID chip.
-    expect(detail).toContain(`RID${VIEW}`);
+    // The rid stays where rids are shown on purpose: the Copy menu of the header.
+    expect(root.querySelector('.ow-head .ow-menu')!.textContent).toContain(`RID${VIEW}`);
   });
 
   it('names the parent once the summary read lands', async () => {

@@ -51,13 +51,13 @@ describe('the .expression mark', () => {
     expect(isOutputArgument(line, line.indexOf('.expression'), line.indexOf(')'))).toBe(true);
   });
 
-  it('is drawn in rendered result lines without a hover text', () => {
+  it('is drawn in rendered result lines with the hover text every surface gives it', () => {
     const host = document.createElement('div');
     host.append(...renderCodeLine('_basis := t.x.expression'));
     const mark = host.querySelector('.s-expr');
     expect(mark).not.toBeNull();
-    expect(mark?.hasAttribute('title')).toBe(false);
-    expect(host.querySelector('[title]')).toBeNull();
+    expect(mark?.getAttribute('title')).toBe('Reading this runs the stored code');
+    expect(host.querySelectorAll('[title]')).toHaveLength(1);
     const safe = document.createElement('div');
     safe.append(...renderCodeLine('_t := output(t.x.expression)'));
     expect(safe.querySelector('.s-expr')).toBeNull();

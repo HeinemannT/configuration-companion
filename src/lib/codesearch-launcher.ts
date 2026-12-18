@@ -13,7 +13,7 @@ export async function openCodeSearchWindow(target?: { tabId?: number; windowId?:
   return launchFrame({
     kind: 'codesearch',
     path: 'codesearch/codesearch.html',
-    label: 'Search code',
+    label: 'Code Search',
     defaultWidth: 860,
     defaultHeight: 620,
     resourceKey: CODE_SEARCH_RESOURCE_KEY,

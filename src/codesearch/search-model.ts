@@ -10,6 +10,7 @@ import { CHART_TYPES } from '../lib/types';
 import { CODE_KINDS, familyLabel, familyOfType, kindLabel, kindOfProp, OTHER_FAMILY, OTHER_KIND, propLabel, TYPE_FAMILIES, typeLabel } from '../lib/object-window-table';
 import type { CodeSearchCoverage, CodeSearchHit, CodeSearchOutcome, CodeSearchProgress } from '../lib/code-search';
 import { dateTimeText, timeOfDay } from '../lib/coverage-line';
+import { readDate } from '../lib/read-date';
 
 export { propLabel, typeLabel };
 
@@ -633,3 +634,23 @@ export function indexText(s: IndexTextInput, now = Date.now()): string {
   }
 }
 
+/** Why a search of a complete copy searched fewer objects than the copy
+ *  holds: the default places leave organisation instances out; any other
+ *  narrowing is the filters'. */
+export type CopyLeftOut = 'organisation' | 'filters' | null;
+
+/** The footer of a search in a complete copy, one line with Atlas's words
+ *  for the same copy: "Code copy from 17 Dec 14:46 · 3,638 of 7,238 objects
+ *  searched (organisation instances left out)". `copyObjects` is every
+ *  object with code in the copy, organisation instances included (Atlas's
+ *  "Extended Code of 7,238 objects"); `searched` the objects of the copy
+ *  this search looked at (CodeSearchCoverage.searched). Without a search
+ *  only the copy's date. The date is Atlas's too (syncedAt, else builtAt). */
+export function copyFooterText(at: number, copyObjects: number, searched?: number, leftOut: CopyLeftOut = null): string {
+  const date = readDate(at);
+  if (searched == null) return `Code copy from ${date}`;
+  const why = leftOut === 'organisation' ? ' (organisation instances left out)' : leftOut === 'filters' ? ' (the others are outside the filters)' : '';
+  return searched < copyObjects
+    ? `Searched ${fmt(searched)} of ${plural(copyObjects, 'object')} in the copy from ${date}${why}`
+    : `Searched ${plural(searched, 'object')} in the copy from ${date}`;
+}

@@ -27,6 +27,7 @@ import { h } from '../lib/dom'
 import { copyText } from '../lib/copy-feedback'
 import { anchorPopover } from '../lib/popover-anchor'
 import { renderCodeLine } from '../editor-core/code-view'
+import { ecCommentStarts } from '../lib/ec-format'
 
 type TabKey = 'namespaces' | 'cheat' | 'snippets'
 
@@ -533,17 +534,16 @@ function renderSnippetCard(s: Snippet): HTMLElement {
 }
 
 /** Render the snippet code with the same EC syntax-highlight palette
- *  the editor uses. Each line is tokenised independently — block
- *  comments spanning lines aren't supported (the snippets don't use
- *  them, and the editor's full parser is the authoritative path for
- *  multi-line state). */
+ *  the editor uses; a block comment over several lines stays a comment
+ *  on each of them (ecCommentStarts). */
 function renderHighlightedCode(code: string): HTMLElement {
   const pre = h('pre', { class: 'editor-book-snippet-code' })
   const lines = code.split('\n')
+  const inComment = ecCommentStarts(lines)
   for (let i = 0; i < lines.length; i++) {
     if (i > 0) pre.appendChild(document.createTextNode('\n'))
     const line = lines[i]
-    pre.append(...renderCodeLine(line))
+    pre.append(...renderCodeLine(line, { inComment: inComment[i] }))
   }
   return pre
 }

@@ -106,7 +106,7 @@ export function readOutlineLook(label: HTMLElement, host: HTMLElement, cache: Ma
     type,
     hasMarkedChild: !!host.querySelector('.crev-outline'),
     height: host.offsetHeight,
-    inline: host.tagName === 'A' || label.classList.contains('crev-edit-field-label')
+    inline: host.tagName === 'A' || label.classList.contains('crev-edit-field-label') || label.classList.contains('crev-input-member-label')
       || label.classList.contains('crev-label--edge') || label.classList.contains('crev-label--edge-inside'),
   });
   const kept = frame.dataset.crevBg as Backdrop | undefined;

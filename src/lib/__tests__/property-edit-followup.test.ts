@@ -111,7 +111,8 @@ describe('lookups by own key only (item 2)', () => {
     const res = await h.send([{ definition: key, accessor: 'kind', kind: 'listItem', value: ITEMS[0].rid }]);
     expect(res).toEqual({
       type: 'APPLY_CUSTOM_CHANGES_RESULT', rid: RID, ok: false, notSent: true,
-      error: 'Not a property definition RID.', refused: [{ definition: key, reason: 'Not a property definition RID.' }],
+      // Read as a built-in name: no field of the type has it.
+      error: 'Not a property of CeProcess.', refused: [{ definition: key, reason: 'Not a property of CeProcess.' }],
     });
     expect(h.client.resolveRefs).not.toHaveBeenCalled();
     expect(h.client.applyCustomChanges).not.toHaveBeenCalled();

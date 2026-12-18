@@ -153,3 +153,19 @@ export function computeOverrides(
   }
   return overrides
 }
+
+/** The page's object (EC `this`) as the page itself resolves it, with what
+ *  the page knows of it. Sent with an open from the page (a member's badge
+ *  or the input view's card), so both give the editor the same context. */
+export interface PageContextHint { rid: string; name?: string; type?: string; businessId?: string }
+
+const RID = /^-?\d{1,20}$/;
+const short = (v: unknown): string | undefined => typeof v === 'string' && v.length <= 300 ? v : undefined;
+/** A PageContextHint from a message, or undefined when it is not one. */
+export function pageContextHint(v: unknown): PageContextHint | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.rid !== 'string' || !RID.test(o.rid)) return undefined;
+  const name = short(o.name), type = short(o.type), businessId = short(o.businessId);
+  return { rid: o.rid, ...(name ? { name } : {}), ...(type ? { type } : {}), ...(businessId ? { businessId } : {}) };
+}

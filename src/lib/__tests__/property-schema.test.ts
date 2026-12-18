@@ -11,7 +11,7 @@ describe('field description', () => {
     const kind = all.find(f => f.id === DEF.kind)!;
     expect(kind).toMatchObject({
       name: DEF.kind, businessId: 'kind', displayName: 'Kind', category: 'Identity', sortIndex: 39, type: 'ListPropertySetItem',
-      customField: true, editable: true, choice: true, reference: true, methodVisibility: 'NOTVISIBLE',
+      customField: true, editable: true, choice: true, reference: true, methodVisibility: 'VISIBLE',
       options: ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'],
     });
     expect(kind.locationsWhereVisible).toContain('WEBEDITOR');
@@ -62,7 +62,8 @@ describe('kind and editability', () => {
     // References whose definition has an expression: editable, also on a Historical class.
     expect(verdict('owner')).toBe('ok');
     expect(verdict('regions')).toBe('ok');
-    expect(verdict('review')).toBe('Editing dates comes in a later version');
+    // A plain DateMethodConfig: a calendar date, written like the built-in dates.
+    expect(verdict('review')).toBe('ok');
     expect(verdict('body')).toBe('Editing rich text comes in a later version');
     expect(verdict('score')).toBe('Calculated by Extended Code');
     expect(verdict('locked')).toBe('Read-only for this type');

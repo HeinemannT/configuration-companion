@@ -2,7 +2,7 @@ import type { AiChatEvent, AiChatTurn } from './types';
 import type { ExecuteTool } from './tools';
 import { CHANGE_TARGET_PROMPT_CONTRACT } from './change-target';
 import { VERIFIED_OBJECT_OUTPUT_CONTRACT } from './object-output-contract';
-import { budgetChatHistory } from './context-budget';
+import { budgetChatHistory, toolCharacterBudget } from './context-budget';
 import { prefetchPageContext, type PageContextPrefetch } from './page-context-prefetch';
 
 /** Enough headroom for a multi-object Change Ticket after tool use. Providers
@@ -39,6 +39,8 @@ export interface AiTurnPreparationOptions {
   prefetchEnabled: boolean;
   maxInputTokens?: number;
   maxOutputTokens?: number;
+  /** The model's input window (providers.ts contextWindowTokens). */
+  contextWindowTokens?: number;
   onEvent: (event: AiChatEvent) => void;
   executeTool: ExecuteTool;
   signal?: AbortSignal;
@@ -53,6 +55,8 @@ export interface PreparedAiTurn {
   allowedModelTools?: readonly string[];
   estimatedInputCharacters: number;
   historyTurnsDropped: number;
+  /** Characters the turn's tool results may still add (toolCharacterBudget). */
+  toolCharacterBudget: number;
 }
 
 /**
@@ -91,6 +95,7 @@ export async function prepareAiTurn(options: AiTurnPreparationOptions): Promise<
     history: options.history,
     maxInputTokens: options.maxInputTokens,
     maxOutputTokens,
+    ...(options.contextWindowTokens !== undefined ? { contextWindowTokens: options.contextWindowTokens } : {}),
   });
   if (budget.fixedInputOverBudgetCharacters > 0) {
     throw new Error(
@@ -109,6 +114,12 @@ export async function prepareAiTurn(options: AiTurnPreparationOptions): Promise<
       : {}),
     estimatedInputCharacters: budget.estimatedInputCharacters,
     historyTurnsDropped: budget.historyTurnsDropped,
+    toolCharacterBudget: toolCharacterBudget({
+      ...(options.contextWindowTokens !== undefined ? { contextWindowTokens: options.contextWindowTokens } : {}),
+      ...(options.maxInputTokens !== undefined ? { maxInputTokens: options.maxInputTokens } : {}),
+      maxOutputTokens,
+      estimatedInputCharacters: budget.estimatedInputCharacters,
+    }),
   };
 }
 

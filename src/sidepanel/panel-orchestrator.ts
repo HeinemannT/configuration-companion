@@ -104,6 +104,7 @@ const LIVE_RESULT_OWNER = new Map<InspectorMessage['type'], PanelTabId>([
   ['BROWSE_RESOLVE_RESULT', 'browse'],
   ['CACHE_DATA', 'browse'],
   ['LOCATE_RESULT', 'browse'],
+  ['INPUT_MEMBERS_DATA', 'browse'],
   ['CHANGES_DATA', 'log'],
 ]);
 
@@ -258,7 +259,7 @@ export function createPanelOrchestrator(
     if (msg.type === 'SERVER_LOAD' && msg.profileId && S.settings.activeProfileId && msg.profileId !== S.settings.activeProfileId) return;
 
     // A late environment-bound answer from the previous profile is dropped.
-    if (msg.type === 'BROWSE_TREE_DATA') {
+    if (msg.type === 'BROWSE_TREE_DATA' || msg.type === 'INPUT_MEMBERS_DATA') {
       const separator = msg.environment.indexOf('@');
       const profileId = separator >= 0 ? msg.environment.slice(0, separator) : '';
       if (profileId && S.settings.activeProfileId && profileId !== S.settings.activeProfileId) return;

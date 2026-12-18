@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { CHAT_MAX_OUTPUT_TOKENS, MAX_EMPTY_RESPONSE_RETRIES, MAX_MISSING_PREVIEW_RETRIES, streamChat } from '../client';
+import { CHAT_MAX_OUTPUT_TOKENS, MAX_EMPTY_RESPONSE_RETRIES, MAX_MISSING_PREVIEW_RETRIES, plainToolLimits, streamChat } from '../client';
 import type { AiChatEvent } from '../types';
 import type { ToolCall, ToolResult } from '../tools';
 import type { AiSettings } from '../types';
@@ -259,7 +259,8 @@ function toolThenText() {
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-import { CHANGE_PREVIEW_SATISFIED_NOTE, MAX_TOOL_CALLS, MAX_TOOL_ROUNDS, TOOL_BUDGET_EXHAUSTED_NOTE } from '../tools';
+import { CHANGE_PREVIEW_SATISFIED_NOTE, CONTEXT_FULL_NOTE, MAX_TOOL_CALLS, MAX_TOOL_LOOP_MS, MAX_TOOL_ROUNDS, TOOL_BUDGET_EXHAUSTED_NOTE } from '../tools';
+import { readCodePage } from '../code-paging';
 
 describe('streamChat tool loop', () => {
   it('applies the hard chat output cap to Anthropic', async () => {
@@ -420,6 +421,68 @@ describe('streamChat tool loop', () => {
     expect(bodies[0].tools.map((tool: { function: { name: string } }) => tool.function.name))
       .toEqual(['submit_change_ticket']);
     expect(executeTool).not.toHaveBeenCalled();
+  });
+
+  it('never lets plain limits raise the production call or time ceilings', async () => {
+    expect(plainToolLimits({ maxToolCalls: 1_000, maxLoopMs: 10 * 60_000 })).toEqual({ maxToolCalls: MAX_TOOL_CALLS, maxLoopMs: MAX_TOOL_LOOP_MS });
+    expect(plainToolLimits({ maxToolCalls: 3, maxLoopMs: 1_000 })).toEqual({ maxToolCalls: 3, maxLoopMs: 1_000 });
+    expect(plainToolLimits({ maxToolCalls: Number.POSITIVE_INFINITY, maxLoopMs: Number.NaN })).toEqual({ maxToolCalls: MAX_TOOL_CALLS, maxLoopMs: MAX_TOOL_LOOP_MS });
+    // Through the loop: a model asking for one call after another stops at the production ceiling.
+    let turn = 0;
+    vi.stubGlobal('fetch', vi.fn((_u: string, init: any) => {
+      const body = JSON.parse(init.body);
+      turn++;
+      const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
+      return Promise.resolve(okStream(hasTools ? openAiToolTurn('read_code', { ref: '1', property: 'expression', offset: turn }, `t${turn}`) : openAiTextTurn('Done.')));
+    }));
+    const executeTool = vi.fn(async (call: ToolCall): Promise<ToolResult> => ({ content: `page ${String(call.input.offset)}`, isError: false }));
+    const metrics = await streamChat({
+      settings: { provider: 'deepseek', model: 'deepseek-v4-flash', keys: {} },
+      apiKey: 'k', system: 'S', history: [], text: 'Read.', simpleChangePrefetch: false,
+      toolPolicy: { initialTools: true, plainLimits: { maxToolCalls: 1_000, maxLoopMs: 10 * 60_000 } },
+      onEvent: () => {}, executeTool,
+    });
+    expect(executeTool).toHaveBeenCalledTimes(MAX_TOOL_CALLS);
+    expect(metrics.limitReason).toBe('calls');
+  });
+
+  it('lets an evaluation offer a smaller tool surface with plain limits through the same loop', async () => {
+    const bodies: any[] = [];
+    let turn = 0;
+    vi.stubGlobal('fetch', vi.fn((_u: string, init: any) => {
+      bodies.push(JSON.parse(init.body));
+      turn++;
+      // Seven serial read calls: past the production round limit (6).
+      return Promise.resolve(okStream(turn <= 7
+        ? openAiToolTurn('read_code', { ref: '1', property: 'expression', offset: turn }, `t${turn}`)
+        : openAiTextTurn('Done.')));
+    }));
+    const executeTool = vi.fn(async (call: { input: Record<string, unknown> }): Promise<ToolResult> => ({
+      content: `page ${String(call.input.offset)}`, isError: false,
+    }));
+
+    const metrics = await streamChat({
+      settings: { provider: 'deepseek', model: 'deepseek-v4-flash', keys: {} },
+      apiKey: 'k', system: 'S', history: [], text: 'Read it all.',
+      simpleChangePrefetch: false,
+      toolPolicy: {
+        initialTools: true,
+        modelTools: ['preview_ec', 'read_code'],
+        toolDescriptions: { preview_ec: 'Run read-only Extended Code.' },
+        noForcedToolChoice: true,
+        plainLimits: { maxToolCalls: 20, maxLoopMs: 60_000 },
+      },
+      onEvent: () => {}, executeTool,
+    });
+
+    const names = bodies[0].tools.map((tool: { function: { name: string } }) => tool.function.name);
+    expect(names).toEqual(['read_code', 'preview_ec', 'submit_change_ticket']);
+    expect(bodies[0].tools.find((tool: any) => tool.function.name === 'preview_ec').function.description)
+      .toMatch(/^Run read-only Extended Code\. Returns log/);
+    expect(bodies.every(body => body.tool_choice === undefined || body.tool_choice === 'auto')).toBe(true);
+    expect(executeTool).toHaveBeenCalledTimes(7);
+    expect(metrics.limitReason).toBeUndefined();
+    expect(metrics.budgetExhausted).toBe(false);
   });
 
   it('recognizes and Previews a Change Ticket from a vague prompt without keyword classification', async () => {
@@ -1051,6 +1114,48 @@ describe('streamChat tool loop', () => {
     await streamChat({ settings: customSettings, apiKey: 'k', system: 'S', history: [], text: 'go', onEvent: () => {}, executeTool: vi.fn() });
 
     expect(bodies[0].max_tokens).toBe(768);
+  });
+
+  it('spends a small context window on tool results, cuts the page to fit, then stops with a note', async () => {
+    const bodies: any[] = [];
+    let turn = 0;
+    vi.stubGlobal('fetch', vi.fn((_u: string, init: any) => {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      turn++;
+      const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
+      return Promise.resolve(okStream(hasTools
+        ? openAiToolTurn('read_code', { ref: '1', property: 'expression', offset: (turn - 1) * 40_000 }, `t${turn}`)
+        : openAiTextTurn('Done.')));
+    }));
+    const source = 'x := 1 // filler\n'.repeat(30_000);
+    const executeTool = vi.fn(async (call: ToolCall): Promise<ToolResult> => {
+      const page = readCodePage({ objectRid: '1', property: 'expression', language: 'extended', source, offset: Number(call.input.offset) });
+      if ('error' in page) return { content: page.error, isError: true };
+      return { content: 'page', isError: false, structuredContent: toolSuccess('read_code', page) };
+    });
+    const customSettings: AiSettings = {
+      provider: 'custom', model: 'small', keys: {},
+      customProvider: {
+        name: 'Custom', vendor: 'Vendor', apiType: 'openai',
+        models: [{ id: 'small', name: 'Small', url: 'https://ai.example.test/v1', toolCalling: true, maxInputTokens: 32_000, maxTokensParam: 'max_tokens' }],
+      },
+    };
+
+    const metrics = await streamChat({ settings: customSettings, apiKey: 'k', system: 'S', history: [], text: 'Read it all.', simpleChangePrefetch: false, onEvent: () => {}, executeTool });
+
+    // Room: (32,000 − 4,096 output − 4,096 framing) tokens × 3 characters, less the request.
+    const room = (32_000 - CHAT_MAX_OUTPUT_TOKENS - 4_096) * 3;
+    const spent = metrics.tools.reduce((sum, tool) => sum + tool.result.length + JSON.stringify(tool.input).length, 0);
+    expect(spent).toBeLessThanOrEqual(room);
+    expect(metrics.limitReason).toBe('context');
+    expect(executeTool.mock.calls.length).toBeLessThan(MAX_TOOL_ROUNDS);
+    // A later page was cut to the room left and still says how to continue.
+    const cut = metrics.tools.map(tool => JSON.parse(tool.result).data).find((data: any) => data && data.reachedEnd === false && data.code.length < 40_000);
+    expect(cut?.nextOffset).toBeDefined();
+    const final = bodies.at(-1);
+    expect(final.tools).toBeUndefined();
+    expect(JSON.stringify(final.messages)).toContain(CONTEXT_FULL_NOTE);
   });
 
   it('caps serial plans at MAX_TOOL_ROUNDS, then forces a tools-off final answer', async () => {

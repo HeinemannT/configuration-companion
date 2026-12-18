@@ -98,6 +98,19 @@ describe('search without an index in the window', () => {
     deliver({ type: 'CODE_SEARCH_DONE', id, outcome: outcome(300) });
     await settle();
     expect(document.querySelectorAll('.cs-gh')).toHaveLength(200);
+    // Not all shown: one line with Show all, and the chips that narrow the
+    // search on their own row, not inside the yellow note.
+    const cap = document.querySelector<HTMLElement>('.cs-note.cap')!;
+    expect(cap.textContent).toBe('First 200 of 300 objects.Show all 300');
+    expect(cap.querySelector('.cs-chip')).toBeNull();
+    // The banner says how many are shown; the summary row does not say it again.
+    expect(document.querySelector('.cs-sum')!.textContent).not.toMatch(/showing/);
+    const narrow = document.querySelector<HTMLElement>('.cs-narrow')!;
+    expect(narrow.previousElementSibling).toBe(cap);
+    expect([...narrow.querySelectorAll('.cs-chip')].map(c => c.textContent)).toEqual(['Expressions300', 'Whole words only']);
+    // Fold instances is with the filters, not in the summary row (where it was cut off).
+    expect(document.querySelector('.cs-sum .cs-fold')).toBeNull();
+    expect(document.querySelector('.cs-scope .cs-fold')?.textContent).toBe('Fold instances');
     // Open one match's context and select a row: both survive paging.
     const row = document.querySelectorAll<HTMLElement>('.cs-ml')[2];
     row.click();
@@ -187,27 +200,81 @@ describe('searching again', () => {
   });
 });
 
+describe('a capped result', () => {
+  const starts = () => sent.filter(m => m.type === 'CODE_SEARCH_START');
+  async function searchFor(text: string, rows: number): Promise<void> {
+    const q = document.querySelector<HTMLInputElement>('.cs-q')!;
+    q.value = text;
+    q.dispatchEvent(new Event('input'));
+    q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    const id = starts().at(-1)!.id;
+    for (let b = 0; b < rows; b += 100) deliver({ type: 'CODE_SEARCH_HITS', id, hits: Array.from({ length: Math.min(100, rows - b) }, (_, k) => hit(b + k)) });
+    deliver({ type: 'CODE_SEARCH_DONE', id, outcome: outcome(rows) });
+    await settle();
+  }
+
+  it('Show all draws every row from the rows already here, without a new search', async () => {
+    await searchFor('today ', 450);
+    const before = starts().length;
+    expect(document.querySelectorAll('.cs-gh')).toHaveLength(200);
+    document.querySelector<HTMLButtonElement>('.cs-note.cap .cs-showall')!.click();
+    await settle();
+    expect(starts()).toHaveLength(before);
+    expect(document.querySelectorAll('.cs-gh')).toHaveLength(450);
+    expect(document.querySelector('.cs-note.cap')).toBeNull();
+    expect(document.querySelector('.cs-loadmore')).toBeNull();
+  });
+
+  it('more than 1,000 rows: no Show all, the note says to narrow the search', async () => {
+    await searchFor('today  ', 1001);
+    const cap = document.querySelector<HTMLElement>('.cs-note.cap')!;
+    expect(cap.textContent).toBe('First 200 of 1,001 objects. Narrow the search to see the rest.');
+    expect(cap.querySelector('.cs-showall')).toBeNull();
+    expect(document.querySelector('.cs-loadmore button')?.textContent).toBe('Show 200 more rows');
+  });
+
+  it('Alt+Enter on the selected match opens it in the Extended Code editor at its line', async () => {
+    const row = document.querySelectorAll<HTMLElement>('.cs-ml')[1];
+    row.click();
+    await settle();
+    const before = sent.length;
+    resEl().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', altKey: true, bubbles: true }));
+    await settle();
+    const [rid, prop, line] = row.dataset.key!.split(':');
+    expect(sent.slice(before).filter(m => m.type === 'OPEN_EDITOR')).toEqual([{ type: 'OPEN_EDITOR', rid, property: prop, scrollToLine: Number(line), scrollToText: expect.any(String) }]);
+    // Not the object window.
+    expect(sent.slice(before).some(m => m.type === 'OPEN_OBJECT_VIEW')).toBe(false);
+  });
+});
+
 describe('the local copy in the footer', () => {
   const status = (more: Record<string, unknown>) => ({ type: 'CODE_INDEX_STATUS', status: { environment: 'p1@https://bmp.test/W/', syncedAt: null, builtAt: null, objects: 0, bytes: 0, pending: 0, version: 1, ...more } });
   const links = () => [...document.querySelectorAll<HTMLButtonElement>('.cs-status .facts button')].map(b => b.textContent);
 
-  it('a stopped copy offers Resume and Remove copy; Remove sends the removal', async () => {
+  it('a stopped copy offers Resume and Copy details; Remove copy, inside Copy details, sends the removal', async () => {
     deliver(status({ state: 'paused', objects: 1632, pending: 656, progress: { phase: 'reading', read: 976, toRead: 1632 }, copy: true }));
     await settle();
-    expect(links()).toEqual(expect.arrayContaining(['Resume', 'Remove copy']));
+    expect(links()).toEqual(expect.arrayContaining(['Resume', 'Copy details']));
+    expect(links()).not.toContain('Remove copy');
     expect(document.querySelector('.cs-status .idx')?.textContent).toBe('Copying stopped: 976 of 1,632 objects read. Resume continues it; searches read the server meanwhile.');
-    const remove = [...document.querySelectorAll<HTMLButtonElement>('.cs-status .facts button')].find(b => b.textContent === 'Remove copy')!;
+    [...document.querySelectorAll<HTMLButtonElement>('.cs-status .facts button')].find(b => b.textContent === 'Copy details')!.click();
+    await settle();
+    const remove = [...document.querySelectorAll<HTMLButtonElement>('.cs-cp button')].find(b => b.textContent === 'Remove copy')!;
     remove.click();
     await settle();
     expect(sent.some(m => m.type === 'CODE_INDEX_REMOVE')).toBe(true);
   });
 
-  it('a complete copy says when it was made and offers Refresh and Remove copy; nothing synced by itself', async () => {
+  it('a complete copy says when it was made and offers Update copy (Atlas\'s word); nothing synced by itself', async () => {
     const at = new Date(2026, 10, 13, 14, 2).getTime();
     deliver(status({ state: 'ready', syncedAt: at, builtAt: at, objects: 1632, copy: true, roots: [{ key: 'organisation', name: 'Organisation', objects: 1, done: true }] }));
     await settle();
     expect(document.querySelector('.cs-status .idx')?.textContent).toBe('Searching the copy from 13 Nov, 14:02.');
-    expect(links()).toEqual(expect.arrayContaining(['Refresh', 'Remove copy']));
+    // The results on screen came from the server: the copy's own sentence stays.
+    expect(links()).toEqual(expect.arrayContaining(['Update copy', 'Copy details']));
+    expect(links()).not.toContain('Remove copy');
+    expect(links()).not.toContain('Refresh');
     // Opening the window, focus and reconnecting never ask for a sync.
     window.dispatchEvent(new Event('focus'));
     await settle();

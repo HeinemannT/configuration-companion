@@ -35,6 +35,8 @@ export const MESSAGE_ACCESS: Readonly<Record<string, Allowed>> = {
   SET_CONTEXT_RID: [C, F],
   PREFETCH_OBJECT_VIEW: [C],
   INSPECT_EDIT_PAGE_FIELDS: [C],
+  // Members of an input view and their main code (object read only; handlers/input-members.ts).
+  READ_INPUT_MEMBERS: [C],
   INJECT_BLUEPRINT: [C],
   BLUEPRINT_RESUME: [C],
   BLUEPRINT_CLOSE: [C],
@@ -80,6 +82,7 @@ export const MESSAGE_ACCESS: Readonly<Record<string, Allowed>> = {
   // frameMayWrite, checked by the handler); never from a page.
   APPLY_CUSTOM_CHANGES: [F],
   FETCH_PROPERTY_SCHEMA: [F],
+  PROPERTY_LABELS: [F],
   FETCH_ALLOWED_OBJECTS: [F],
   SAVE_PROPERTY: [F],
   FETCH_TYPE_SCHEMA: [F],

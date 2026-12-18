@@ -41,7 +41,7 @@ import { buildHoverResolveEc } from '../handlers/objects';
 import { buildIdentityEc } from '../handlers/code-search';
 import { buildStudioChildrenEc } from '../handlers/studio';
 import { buildImageIndexEc } from '../colors-images/image-files';
-import { buildAtlasCountEc, buildAtlasHeldEc, buildAtlasObjectEc, buildAtlasPropertiesEc, buildAtlasRouteRowsEc } from '../atlas/atlas-ec';
+import { atlasCountGroups, buildAtlasCountsEc, buildAtlasHeldEc, buildAtlasObjectEc, buildAtlasPropertiesEc, buildAtlasRouteRowsEc } from '../atlas/atlas-ec';
 import { buildColorWriteEc, buildFileWriteEc } from '../colors-images/write-ops';
 import { buildContextQueryEc } from '../handlers/ai-tools';
 import { buildSuggestEc, buildSuggestPartEc } from '../compare-read';
@@ -155,7 +155,7 @@ const ENTRIES: Entry[] = [
   { fn: 'buildObjectTypeListEc', kind: 'constant', a: () => buildObjectTypeListEc() },
   // The class and its references are in the text: the same few texts per server on every read.
   { fn: 'buildAtlasHeldEc', kind: 'varying', a: () => buildAtlasHeldEc('CeRiskAssessment', ['controls', 'accountable_owner']) },
-  { fn: 'buildAtlasCountEc', kind: 'varying', a: () => buildAtlasCountEc('User') },
+  { fn: 'buildAtlasCountsEc', kind: 'varying', a: () => atlasCountGroups(Array.from({ length: 40 }, (_, i) => `CeAVeryLongEnterpriseClassName${i}`)).map(buildAtlasCountsEc) },
   // The way is in the text: one short text per way the user picks.
   { fn: 'buildAtlasRouteRowsEc', kind: 'varying', a: () => buildAtlasRouteRowsEc('CeRiskAssessment', [{ dir: 'out', prop: 'controls' }, { dir: 'in', prop: 'subject' }]) },
   { fn: 'buildFlowSettingsEc', kind: 'varying', a: () => buildFlowSettingsEc('9007837798074769804', 'ReferenceInput') },

@@ -914,10 +914,77 @@ describe('executeAiTool — defensive', () => {
         property: 'expression',
         code: 'rows := LIST()\nrows',
         charCount: 19,
+        lineCount: 2,
+        offset: 0,
+        endOffset: 19,
         complete: true,
+        reachedEnd: true,
       },
     });
     expect(res.content).not.toContain('do not call query_context');
+  });
+
+  it('read_code pages a long source and continues from nextOffset until the end', async () => {
+    mockChromeStorage();
+    const lines = Array.from({ length: 4_000 }, (_, i) => `_row${i} := "value ${i}"`);
+    const source = lines.join('\n');
+    const fetchCodeViaEc = vi.fn(async () => ({ expression: source }));
+    setSwContext(makeCtx({ client: { executeEc: vi.fn(), fetchCodeViaEc } }));
+    const { executeAiTool } = await import('../ai-tools');
+    const { toolResultForModel } = await import('../../ai/tools');
+    const { TEXT_TOOL_RESULT_CAP } = await import('../../ai/code-paging');
+
+    let offset: number | undefined;
+    let joined = '';
+    let calls = 0;
+    for (;;) {
+      const res = await executeAiTool(call('read_code', {
+        ref: '42', refType: 'rid', property: 'expression', ...(offset !== undefined ? { offset } : {}),
+      }));
+      calls++;
+      expect(res.isError).toBe(false);
+      expect(toolResultForModel(res).length).toBeLessThanOrEqual(TEXT_TOOL_RESULT_CAP);
+      const data = (res.structuredContent as any).data;
+      expect(data.charCount).toBe(source.length);
+      expect(data.lineCount).toBe(4_000);
+      expect(data.offset).toBe(joined.length);
+      joined += data.code;
+      if (data.reachedEnd) {
+        expect(data.nextOffset).toBeUndefined();
+        break;
+      }
+      expect(data.complete).toBe(false);
+      // Pages end on a line break, so the next one starts on a fresh line.
+      expect(data.code.endsWith('\n')).toBe(true);
+      expect(data.note).toContain(`offset ${data.nextOffset}`);
+      offset = data.nextOffset;
+    }
+    expect(joined).toBe(source);
+    expect(calls).toBeGreaterThan(1);
+  });
+
+  it('read_code accepts a quoted offset and rejects one past the end', async () => {
+    mockChromeStorage();
+    setSwContext(makeCtx({ client: { executeEc: vi.fn(), fetchCodeViaEc: vi.fn(async () => ({ expression: 'abc\ndef' })) } }));
+    const { executeAiTool } = await import('../ai-tools');
+    const quoted = await executeAiTool(call('read_code', { ref: '42', refType: 'rid', property: 'expression', offset: '4' }));
+    expect((quoted.structuredContent as any).data).toMatchObject({ code: 'def', offset: 4, startLine: 2, reachedEnd: true, complete: false });
+    const past = await executeAiTool(call('read_code', { ref: '42', refType: 'rid', property: 'expression', offset: 99 }));
+    expect(past.isError).toBe(true);
+    expect(past.content).toContain('largest valid offset is 6');
+  });
+
+  it('preview_ec says when its log was cut and how to see the rest', async () => {
+    mockChromeStorage();
+    const log = Array.from({ length: 6_000 }, (_, i) => `risk ${i}; owner ${i}; exposure ${i}`).join('\n');
+    setSwContext(makeCtx({ client: { executeEc: vi.fn(async () => ({ ok: true, log })) } }));
+    const { executeAiTool } = await import('../ai-tools');
+    const res = await executeAiTool(call('preview_ec', { code: 'output("x")' }));
+    const data = (res.structuredContent as any).data;
+    expect(data.complete).toBe(false);
+    expect(data.logCharCount).toBe(log.length);
+    expect(log.startsWith(data.log)).toBe(true);
+    expect(data.note).toContain('run preview_ec again with a script that writes less');
   });
 
   it('formats Blueprint layout as portal structure plus page-owned code-bearing widgets', async () => {

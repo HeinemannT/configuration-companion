@@ -9,7 +9,7 @@
  *  - a copy (complete, paused, failed, being made): where it is kept, what
  *    it holds (objects, size of code text, per place behind "By place"),
  *    when it was made and last refreshed, what the last refresh did, what it
- *    does not cover, and Refresh / Resume and Remove copy. Copies of the same
+ *    does not cover, and Update copy / Resume and Remove copy. Copies of the same
  *    server for other server profiles are listed with their own Remove.
  *  - Companion's parsed scripts in the server's memory, once they hold
  *    background work back (the count starts again by itself when Companion
@@ -32,7 +32,7 @@ export type CopyPending = 'sync' | 'remove' | null;
 export type CopyPress = { kind: 'sync'; force: boolean } | { kind: 'remove'; environment?: string };
 
 export interface CopyPanelActions {
-  /** Make copy, Refresh, Resume or Try again (`force`: a Refresh of a
+  /** Make copy, Update copy, Resume or Try again (`force`: an update of a
    *  complete copy, which also turns an index of the older builder into a copy). */
   sync(force: boolean): void;
   /** Remove this window's copy, or (`environment`) another profile's copy
@@ -49,10 +49,11 @@ export interface CopyPanelActions {
  *  listed (null), or its answer. */
 export type CopyEstimateState = { value?: CodeCopyEstimate; error?: string } | null | undefined;
 
-/** The word of the action that continues or repeats the copy now. */
-export function retryLabel(s: Pick<CodeIndexStatus, 'state' | 'builtAt'> | null): 'Refresh' | 'Resume' | 'Try again' | 'Make copy' {
+/** The word of the action that continues or repeats the copy now. "Update
+ *  copy" is Atlas's word for the same action on the same copy. */
+export function retryLabel(s: Pick<CodeIndexStatus, 'state' | 'builtAt'> | null): 'Update copy' | 'Resume' | 'Try again' | 'Make copy' {
   if (!s || s.state === 'none') return 'Make copy';
-  if (s.builtAt) return 'Refresh';
+  if (s.builtAt) return 'Update copy';
   return s.state === 'paused' ? 'Resume' : 'Try again';
 }
 
@@ -89,7 +90,7 @@ export function copyPanel(s: CodeIndexStatus | null, a: CopyPanelActions, o: { e
   box.append(head);
   if (!hasCopy(s)) {
     box.append(el('p', '', 'A copy keeps this server\'s Extended Code in this browser profile on this computer. Searches then start at once, also after the browser restarts. Without it, a search reads the code from the server and keeps it only while this window is open.'),
-      el('p', 'cs-muted', 'It is made with the same read as a search, paced so the server keeps working. It does not change by itself: Refresh asks the server what changed and reads only that.'));
+      el('p', 'cs-muted', 'It is made with the same read as a search, paced so the server keeps working. It does not change by itself: Update copy asks the server what changed and reads only that.'));
     if (s?.state === 'unavailable') { box.append(el('p', 'cs-muted', 'This server cannot be copied: it has no bulk read.')); return box; }
     const e = o.estimate;
     const cost = e === undefined ? el('span', 'grow', btn('cs-link', 'List the code on the server, as a search does, and say what a copy costs', () => a.estimate(), 'What a copy costs'))
@@ -118,13 +119,13 @@ export function copyPanel(s: CodeIndexStatus | null, a: CopyPanelActions, o: { e
   if (st.builtAt) facts.append(fact('Holds', holds, byPlace || undefined));
   if (st.builtAt) {
     const refreshed = st.syncedAt != null && st.syncedAt !== st.builtAt;
-    facts.append(fact('Made', `${dateTimeText(st.builtAt, now)}.${refreshed ? ` Last refreshed ${dateTimeText(st.syncedAt!, now)}.` : ' Not refreshed since.'}`));
+    facts.append(fact('Made', `${dateTimeText(st.builtAt, now)}.${refreshed ? ` Last updated ${dateTimeText(st.syncedAt!, now)}.` : ' Not updated since.'}`));
   } else if (st.state === 'paused' || st.state === 'failed') {
     const p = st.progress;
     facts.append(fact('Made', p?.toRead ? `Not complete: ${fmt(p.read)} of ${plural(p.toRead, 'object')} read. Searches read the server meanwhile.` : 'Not complete. Searches read the server meanwhile.'));
   }
-  if (st.last) facts.append(fact(st.last.first ? 'Made with' : 'Last refresh', lastRefreshText(st.last), `${dateTimeText(st.last.at, now)}`));
-  if (st.stopped) facts.append(fact('Last refresh', 'Stopped by you. The copy is unchanged.'));
+  if (st.last) facts.append(fact(st.last.first ? 'Made with' : 'Last update', lastRefreshText(st.last), `${dateTimeText(st.last.at, now)}`));
+  if (st.stopped) facts.append(fact('Last update', 'Stopped by you. The copy is unchanged.'));
   if (st.notCovered?.length) {
     const nc = st.notCovered;
     facts.append(fact('Missing', nc.length === 1 ? `${nc[0]}.` : attrs(el('details', 'cs-cp-more', el('summary', '', plural(nc.length, 'item')), el('ul', '', ...nc.map(t => el('li', '', t)))), { 'data-k': 'gaps' })));
@@ -133,7 +134,7 @@ export function copyPanel(s: CodeIndexStatus | null, a: CopyPanelActions, o: { e
   const running = st.state === 'building' || st.state === 'refreshing';
   if (!running) {
     const label = retryLabel(st);
-    const go = btn('ui-btn primary', label === 'Refresh' ? 'Ask the server what changed since this copy and read only that' : label === 'Resume' ? 'Continue making the copy' : 'Make the copy again', () => a.sync(!!st.builtAt), busyWord(o.pending, 'sync', label));
+    const go = btn('ui-btn primary', label === 'Update copy' ? 'Ask the server what changed since this copy and read only that' : label === 'Resume' ? 'Continue making the copy' : 'Make the copy again', () => a.sync(!!st.builtAt), busyWord(o.pending, 'sync', label));
     go.disabled = o.pending === 'sync';
     const rm = btn('ui-btn', 'Delete the copy of this server\'s code on this computer', () => a.remove(), busyWord(o.pending, 'remove', 'Remove copy'));
     rm.disabled = o.pending === 'remove';

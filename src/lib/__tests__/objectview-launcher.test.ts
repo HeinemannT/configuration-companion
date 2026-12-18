@@ -61,7 +61,8 @@ describe('object view launch ordering', () => {
     const { openObjectViewWindow } = await import('../objectview-launcher');
     await openObjectViewWindow('43', { tabId: 7 }, { name: 'Input view', type: 'InputView', businessId: 'iv' });
     expect(mocks.launchFrame).toHaveBeenCalledWith(expect.objectContaining({
-      label: 'InputView · Input view',
+      // "<name> · <type label>" (the IDs are on hover).
+      label: 'Input view · Input view',
       activation: { type: 'objectview', rid: '43', name: 'Input view', objectType: 'InputView', businessId: 'iv' },
     }));
   });

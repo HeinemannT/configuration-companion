@@ -31,6 +31,7 @@ import { clearFeeds } from './code-feed';
 import { nameCatalogs } from './object-search';
 import { forgetProfileColorSets } from './color-set-cache';
 import { forgetProfileImageIndex } from './image-index-cache';
+import { forgetProfileLabelBundles } from './label-bundle-store';
 import { forgetProfileAtlasModel } from './atlas/atlas-cache';
 import { forgetProfile as forgetProfileSchemas } from './type-schema-cache';
 
@@ -90,8 +91,11 @@ export const STORED_KEYS: readonly StoredKey[] = [
   { key: 'crev_color_sets_v2', match: 'exact', area: 'local', onProfile: 'entries', onReset: 'remove', what: 'colour-set cache (by environment)' },
   { key: 'crev_image_index_v1', match: 'exact', area: 'local', onProfile: 'entries', onReset: 'remove', what: 'image file list cache (by environment)' },
   { key: 'crev_atlas_model_v1', match: 'exact', area: 'local', onProfile: 'entries', onReset: 'remove', what: 'Atlas type relationships (by environment)' },
+  { key: 'crev_atlas_filter_v1', match: 'exact', area: 'local', onProfile: 'entries', onReset: 'remove', what: 'Atlas filter choice (by environment)' },
   { key: 'crev_schema_cache_v2', match: 'exact', area: 'local', onProfile: 'server-id-entries', onReset: 'remove', what: 'type schema cache' },
   { key: 'crev_root_category_cache_v1', match: 'exact', area: 'local', onProfile: 'server-id-entries', onReset: 'remove', what: 'root category cache' },
+  // Object window: the server's property labels (`crev_label_bundle_v1:<environment>|<lang>`), a dated copy.
+  { key: 'crev_label_bundle_v1:', match: 'prefix', area: 'local', onProfile: 'env-value', onReset: 'remove', what: 'property labels of a server (by environment and language)' },
   { key: 'crev_script_ledger:', match: 'prefix', area: 'local', onProfile: 'server-url-key', onReset: 'remove', what: 'script ledger of a server' },
   { key: 'crev_update_check', match: 'exact', area: 'local', onProfile: 'keep', onReset: 'remove', what: 'release check cache' },
   // Transport (beta): one draft per workspace (`crev_transport_draft:<environment>`).
@@ -145,6 +149,7 @@ export const STORED_KEYS: readonly StoredKey[] = [
   { key: 'crev_pt_staged:', match: 'prefix', area: 'page', onProfile: 'keep', onReset: 'keep', what: 'Which notes the staged changes belong to (page sessionStorage)' },
   { key: 'crev_pt_noticed', match: 'exact', area: 'page', onProfile: 'keep', onReset: 'keep', what: 'The first-copy notice was shown (page sessionStorage)' },
   { key: 'crev_pt_drawn_hint', match: 'exact', area: 'page', onProfile: 'keep', onReset: 'keep', what: 'The note that a sent picture was drawn, not captured, was shown (page sessionStorage)' },
+  { key: 'crev-atlas-filter', match: 'exact', area: 'extension-page', onProfile: 'keep', onReset: 'keep', what: 'Atlas filter choice, earlier form (Atlas page localStorage; moved to crev_atlas_filter_v1 on its first read)' },
   { key: 'crev_pt_answers', match: 'exact', area: 'page', onProfile: 'keep', onReset: 'keep', what: 'Which sent sketches were answers to a question from Claude, given at the marks (page sessionStorage)' },
 ];
 
@@ -310,6 +315,7 @@ export async function clearProfileLocalData(
   // later write-back cannot restore them.
   await forgetProfileColorSets(profileId).catch(e => log.swallow('localData:colorSets', e));
   await forgetProfileImageIndex(profileId).catch(e => log.swallow('localData:imageIndex', e));
+  forgetProfileLabelBundles(profileId);
   await forgetProfileAtlasModel(profileId).catch(e => log.swallow('localData:atlasModel', e));
   await forgetProfileSchemas(profileId).catch(e => log.swallow('localData:schemas', e));
   await purgeArea('local', (entry, key, value) => profilePurge(entry, key, value, scope));
@@ -333,6 +339,7 @@ export async function clearAllLocalData(_profileIds: readonly string[] = []): Pr
   nameCatalogs.clear();
   await forgetProfileColorSets().catch(e => log.swallow('localData:colorSets', e));
   await forgetProfileImageIndex().catch(e => log.swallow('localData:imageIndex', e));
+  forgetProfileLabelBundles();
   await forgetProfileAtlasModel().catch(e => log.swallow('localData:atlasModel', e));
   const reset = (entry: StoredKey) => entry.onReset === 'remove' ? { remove: true as const } : null;
   await purgeArea('local', reset);

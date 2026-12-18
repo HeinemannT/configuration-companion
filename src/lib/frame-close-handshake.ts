@@ -20,8 +20,11 @@ import { fromParent, postToParent } from './frame-parent'
  * does the host fall back.
  */
 
+/** Why the host asks: to close the window, or to show other content in it. */
+export type CloseRequestPurpose = 'close' | 'replace';
+
 export function installCloseHandshake(
-  canClose: () => boolean | Promise<boolean> = () => true,
+  canClose: (purpose: CloseRequestPurpose) => boolean | Promise<boolean> = () => true,
   onAccepted?: () => void | Promise<void>,
 ): void {
   async function handleMessage(e: MessageEvent) {
@@ -31,14 +34,15 @@ export function installCloseHandshake(
     // not the extension origin — this source check, not the CSP, is what keeps
     // an arbitrary framer from driving the close handshake.
     if (!fromParent(e)) return;
-    const msg = e.data as { type?: string } | undefined;
+    const msg = e.data as { type?: string; purpose?: unknown } | undefined;
     if (msg?.type !== 'CREV_OVERLAY_CLOSE_REQUEST') return;
+    const purpose: CloseRequestPurpose = msg.purpose === 'replace' ? 'replace' : 'close';
     // Phase 1: synchronous "I'm working on it" ack so the host drops
     // its hung-iframe fallback timeout.
     postToParent({ type: 'CREV_OVERLAY_CLOSE_PENDING' });
     let ok = true;
     try {
-      ok = await canClose();
+      ok = await canClose(purpose);
     } catch {
       ok = true; // if the predicate throws, default to "ok to close" — don't trap users
     }

@@ -126,8 +126,10 @@ describe('content-frame-overlay dedup + teardown', () => {
 
     expect(disposition).toBe('activated');
     expect(host.querySelector('iframe')).toBe(iframe);
-    expect(host.getAttribute('aria-label')).toBe('ExtendedTable · Results');
-    expect(host.querySelector('.crev-eo-titlebar-label')?.textContent).toBe('ExtendedTable · Results');
+    // The editor names itself ("<name> · Editor", posted by the window):
+    // a launcher's label does not overwrite it.
+    expect(host.getAttribute('aria-label')).toBe(OPTS.label);
+    expect(host.querySelector('.crev-eo-titlebar-label')?.textContent).toBe(OPTS.label);
     expect(postMessage).not.toHaveBeenCalled();
 
     readyFrom(iframe);
@@ -178,7 +180,7 @@ describe('content-frame-overlay dedup + teardown', () => {
 
     expect(host.querySelector('iframe')).toBe(firstIframe);
     expect(host.querySelector('.crev-eo-titlebar-label')?.textContent).toBe('First');
-    expect(postMessage).toHaveBeenCalledWith({ type: 'CREV_OVERLAY_CLOSE_REQUEST' }, '*');
+    expect(postMessage).toHaveBeenCalledWith({ type: 'CREV_OVERLAY_CLOSE_REQUEST', purpose: 'replace' }, '*');
 
     respondFrom(firstIframe, true);
 
@@ -217,7 +219,7 @@ describe('content-frame-overlay dedup + teardown', () => {
       replaceExisting: true,
     });
 
-    expect(postMessage).toHaveBeenCalledWith({ type: 'CREV_OVERLAY_CLOSE_REQUEST' }, '*');
+    expect(postMessage).toHaveBeenCalledWith({ type: 'CREV_OVERLAY_CLOSE_REQUEST', purpose: 'replace' }, '*');
     respondFrom(firstIframe, true);
     expect(host.querySelector('iframe')).not.toBe(firstIframe);
   });

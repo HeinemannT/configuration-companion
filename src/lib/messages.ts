@@ -84,6 +84,13 @@ export type PageMessage =
   // tab) and forwards it to the SW (footer + editor EC `this`).
   | { type: 'PAGE_CONTEXT'; rid?: string; tabRid?: string }
   | { type: 'EDIT_PAGE_CONTEXT'; context?: EditPageContext }
+  // MAIN-world interceptor → content script: the members of every rendered
+  // input view, joined to their elements through React (lib/input-members.ts).
+  | { type: 'INPUT_MEMBERS'; views: import('./input-members').InputViewMembers[] }
+  // Content script / side panel → worker: members of an input view or input
+  // set with their main code, from the object read only (handlers/input-members.ts).
+  | { type: 'READ_INPUT_MEMBERS'; rid?: string; rids?: string[] }
+  | { type: 'INPUT_MEMBERS_DATA'; environment: string; ok: boolean; rid?: string; setRid?: string; members: import('./input-member-code').InputMemberCode[]; error?: string }
   // Content-script signal: BMP did an SPA route change (URL param flipped).
   // SW forwards by re-running sendPageInfoToPanel so the Page tab's widget
   // list refreshes — without this, post-route widgets show grey "?" until
@@ -312,8 +319,19 @@ export type EcMessage =
   | ({ type: 'SAVE_IDENTITY'; rid: string; environment?: string; expect?: IdentityPatch; objectLabel?: ObjectLabel } & IdentityPatch)
   | ({ type: 'SAVE_IDENTITY_RESULT' } & IdentitySaveResult)
   // `proposal`: the whole new text of the property, shown in the editor as a diff to accept or reject (Point and tell).
-  | { type: 'OPEN_EDITOR'; rid: string; property?: string; scrollToLine?: number; scrollToText?: string; proposal?: string }
-  | { type: 'FETCH_EDITOR_CONTEXT'; rid: string; property?: string }
+  | { type: 'OPEN_EDITOR'; rid: string; property?: string; scrollToLine?: number; scrollToText?: string; proposal?: string;
+      /** Sent by the page around an editor window: open beside the editor
+       *  window with this frame id (content-frame-overlay), not in it. */
+      beside?: string;
+      /** The calling place in that window, for its back link. */
+      from?: import('./types').EditorNavigationFrom;
+      /** The page's object (EC `this`) as the page resolves it, sent with
+       *  a member's open from its badge or the input view's card. */
+      pageContext?: import('./editor-types').PageContextHint }
+  | { type: 'FETCH_EDITOR_CONTEXT'; rid: string; property?: string;
+      /** The object's type, when the window knows it: the read then covers
+       *  every code property of the type (the property switcher's marks). */
+      objectType?: string }
   | { type: 'EDITOR_CONTEXT_DATA'; rid: string; context: import('./editor-types').EditorContext }
   | {
       type: 'EDITOR_LAUNCH_READY';
@@ -389,6 +407,9 @@ export type FrameOverlayMessage =
       resourceKey?: string;
       replaceExisting?: boolean;
       activation?: FrameActivation;
+      /** Editor windows only: opened from the editor window with this frame
+       *  id. The other editor window is used (or a second one opened). */
+      beside?: string;
     }
   | { type: 'FRAME_MOUNT_RESULT'; disposition: import('./types').FrameMountDisposition };
 
@@ -497,6 +518,10 @@ export type ObjectPaneMessage =
   /** The object window's custom property schema of a type (property-schema.ts). */
   | { type: 'FETCH_PROPERTY_SCHEMA'; className: string; environment: string }
   | { type: 'PROPERTY_SCHEMA_RESULT'; className: string; ok: boolean; schema?: TypePropertySchema; error?: string; environment: string }
+  /** The object window's stored property labels (the server's label bundle,
+   *  label-bundle-store.ts): read again (`refresh`) or removed (`remove`). */
+  | { type: 'PROPERTY_LABELS'; action: 'refresh' | 'remove'; environment: string }
+  | { type: 'PROPERTY_LABELS_RESULT'; ok: boolean; fetchedAt?: number; error?: string; environment: string }
   /** The objects reference property `definition` (a custom reference,
    *  user/group or list-of-references property of `className` whose
    *  definition has an expression) allows for object `rid`: the definition's
@@ -634,7 +659,7 @@ export type AtlasMessage =
   // An open Atlas page is told where to go (sent by the worker to that tab's page).
   | { type: 'ATLAS_NAVIGATE'; tabId: number; environment: string; rid?: string; name?: string; objectType?: string }
   // From the Atlas page: open an object, or the Extended Code window with `code`, on a BMP page of this server.
-  | { type: 'ATLAS_OPEN'; environment: string; tab?: number; rid?: string; name?: string; objectType?: string; businessId?: string; code?: string }
+  | { type: 'ATLAS_OPEN'; environment: string; tab?: number; rid?: string; name?: string; objectType?: string; businessId?: string; code?: string; codeProp?: string; line?: number }
   | { type: 'ATLAS_OPEN_RESULT'; ok: boolean; error?: string };
 
 export type TransportMessage =
@@ -1095,8 +1120,9 @@ export type StylePresetMessage =
 // per request: where an in-page window was last placed, and the Blueprint
 // portable-ID recipe.
 export type PagePrefsMessage =
-  | { type: 'FRAME_BOUNDS_GET'; kind: FrameKind }
-  | { type: 'FRAME_BOUNDS_SAVE'; kind: FrameKind; bounds: { left: number; top: number; width: number; height: number } }
+  // `slot` 2: the second editor window keeps a placement of its own.
+  | { type: 'FRAME_BOUNDS_GET'; kind: FrameKind; slot?: number }
+  | { type: 'FRAME_BOUNDS_SAVE'; kind: FrameKind; slot?: number; bounds: { left: number; top: number; width: number; height: number } }
   | { type: 'FRAME_BOUNDS_DATA'; bounds: { left: number; top: number; width: number; height: number } | null }
   | { type: 'PORTABLE_IDS_GET' }
   | { type: 'PORTABLE_IDS_SAVE'; config: PortableIdConfig }
