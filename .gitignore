@@ -23,6 +23,7 @@ dist/
 /atlas/
 
 # Local working material
+/src/lib/__tests__/fixtures/cs-fields.json
 /.tmp/
 /docs/
 /plans/

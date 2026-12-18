@@ -129,6 +129,8 @@ The extension has no analytics and no developer-operated service. Data goes to y
 
 Proprietary. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
+Configuration Companion is an independent tool. It is not affiliated with, endorsed by or supported by Corporater. Corporater is a trademark of its owner.
+
 ## Development
 
 ```bash

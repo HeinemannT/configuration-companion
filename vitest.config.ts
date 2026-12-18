@@ -1,9 +1,22 @@
+import { existsSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
+
+// The property mask tests compare against field descriptions read from a BMP
+// server. That file is local material; without it these tests are left out.
+const maskFixture = existsSync(new URL('./src/lib/__tests__/fixtures/cs-fields.json', import.meta.url));
+const maskTests = [
+  'src/lib/__tests__/builtin-property-gate.test.ts',
+  'src/lib/__tests__/property-mask-values.test.ts',
+  'src/objectview/__tests__/property-mask-r23.test.ts',
+  'src/objectview/__tests__/property-mask-r25.test.ts',
+  'src/objectview/__tests__/property-mask-view.test.ts',
+  'src/objectview/window/mask/__tests__/mask-model.test.ts',
+];
 
 export default defineConfig({
   test: {
     include: ['src/**/*.test.ts', 'src/access/**/*.test.js'],
-    exclude: ['src/**/integration/**'],
+    exclude: ['src/**/integration/**', ...(maskFixture ? [] : maskTests)],
     setupFiles: ['src/test-setup.ts'],
     // A test file that loads the service worker's whole module graph (the
     // message router and every handler) takes several seconds on a busy

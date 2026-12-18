@@ -7,7 +7,7 @@
  */
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { mockChromeStorage } from './chrome-mock';
-import { isNewer, refresh } from '../version-check';
+import { getUpdateStatus, isNewer, isStoreInstall, refresh } from '../version-check';
 
 beforeEach(() => {
   mockChromeStorage();
@@ -29,6 +29,19 @@ describe('release repository', () => {
       { headers: { Accept: 'application/vnd.github+json' } },
     );
     expect(status.releasesUrl).toBe('https://github.com/HeinemannT/configuration-companion/releases');
+  });
+});
+
+describe('a copy installed by the browser store', () => {
+  it('asks GitHub nothing and reports no update', async () => {
+    chrome.runtime.getManifest = vi.fn(() => ({ version: '0.8.4', update_url: 'https://clients2.google.com/service/update2/crx' }) as chrome.runtime.Manifest);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(isStoreInstall()).toBe(true);
+    expect(await refresh()).toMatchObject({ current: '0.8.4', latest: null, isUpdate: false });
+    expect(await getUpdateStatus()).toMatchObject({ latest: null, isUpdate: false });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

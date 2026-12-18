@@ -236,8 +236,7 @@ const TREE_ITEM_COMMAND: JavaClassDesc = {
 };
 
 /** GetServerSettingsCommand: no fields; answers ServerSettings (licence
- *  flags, release, `enabledFeatures`). serialVersionUID from serialver on the
- *  5.6.17.6 jars. */
+ *  flags, release, `enabledFeatures`). */
 const GET_SERVER_SETTINGS_COMMAND: JavaClassDesc = {
   name: 'com.corporater.bmp.dto.command.repository.GetServerSettingsCommand',
   uid: -404017528900228969n,

@@ -53,9 +53,21 @@ function currentVersion(): string {
   return chrome.runtime.getManifest().version;
 }
 
+/** True when the browser's extension store installed this copy: the store adds
+ *  `update_url` to the manifest and delivers updates itself, so Companion asks
+ *  GitHub nothing and shows no update notice. Exported for tests. */
+export function isStoreInstall(): boolean {
+  try { return !!(chrome.runtime.getManifest() as { update_url?: string }).update_url; } catch { return false; }
+}
+
+function storeStatus(): UpdateStatus {
+  return { current: currentVersion(), latest: null, releasesUrl: RELEASES_URL, isUpdate: false, checkedAt: 0 };
+}
+
 /** Returns cached status synchronously (or a default skeleton). Side-effect:
  *  kicks off a refetch if the cache is stale. */
 export async function getUpdateStatus(): Promise<UpdateStatus> {
+  if (isStoreInstall()) return storeStatus();
   const current = currentVersion();
   const cached = await readCache();
   const stale = !cached || Date.now() - cached.checkedAt > CHECK_INTERVAL;
@@ -80,6 +92,7 @@ export async function getUpdateStatus(): Promise<UpdateStatus> {
 /** Force a check now, bypassing the 24h cache. Resolves to the same shape
  *  `getUpdateStatus` returns. */
 export async function refresh(): Promise<UpdateStatus> {
+  if (isStoreInstall()) return storeStatus();
   if (inFlight) return inFlight;
   const current = currentVersion();
   inFlight = (async () => {
